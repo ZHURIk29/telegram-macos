@@ -13,11 +13,11 @@ jobs:
         run: |
           X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
           git config --global url.https://github.com/.insteadOf git@github.com:
-          git clone -q --filter=blob:none --no-checkout https://github.com/ZHURIk29/telegram-macos.git t; cd t; git checkout -q de99414b0fe45ece44ea8058f699b5923b56a6cc
+          git clone -q --filter=blob:none --no-checkout https://github.com/ZHURIk29/telegram-macos.git t; cd t; git checkout -q 9adfc19330e1269307e30336afd093d281c4ef6e
           git submodule update -q --init --recursive --depth 1 -- packages/Loom || git submodule update -q --init --recursive -- packages/Loom
       - name: Tests
         run: |
           set +eo pipefail; cd t
           swift test --package-path packages/PlatformMac --filter 'MacMoviesTests|MacPlatformTests|MacPicturesTests' > ../o.log 2>&1; c=$?
-          grep -E 'error:|Fatal|Undefined' ../o.log | sort -u | cut -c1-300 | head -50
+          grep -E 'error:|note:|Fatal|Undefined' ../o.log | sort -u | cut -c1-300 | head -50
           grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../o.log | sort | sed 's/^/T /'; grep Executed ../o.log | tail -2; tail -5 ../o.log | cut -c1-300; echo "exit $c"; exit $c
