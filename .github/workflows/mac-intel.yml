@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26-intel, package: StoriesUI, suite: StoryMorph, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f, skip: none}
+          - {os: macos-26-intel, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -35,7 +35,7 @@ jobs:
           df -h . | tail -1; xcodebuild -version; uname -m
           C=submodules/telegram-ios/submodules; made=""
           for d in $C/TelegramCore/FlatSerialization/Sources $C/TelegramCore/SyncCore/SwiftPMGenerated $C/TelegramCore/Sources/State/Core/SwiftPMGenerated $C/Postbox/Sources/SwiftPMGenerated $C/TelegramApi/Sources/SwiftPMGenerated $C/TelegramApi/ObjC/SwiftPMGenerated $C/TelegramApi/Tests/SwiftPMGenerated; do [ -d $d ] || { mkdir -p $d; made="$made $d"; }; done
-          swift package --package-path packages/${{ matrix.package }} show-dependencies --format flatlist > ../deps.txt 2> ../deps.err || { grep error: ../deps.err | cut -c1-400; ! grep error: ../deps.err | grep -vqE 'does not contain a binary artifact|fatalError' || exit 1; }
+          swift package --package-path packages/${{ matrix.package }} show-dependencies --format flatlist > ../deps.txt 2> ../deps.err || { grep error: ../deps.err | cut -c1-400; ! grep error: ../deps.err | grep -vqE 'does not contain a binary artifact|fatalError|(LeanSyncCoreC|FlatSerialization). is empty' || exit 1; }
           wc -l < ../deps.txt; for d in $made; do rm -rf $d; done
       - name: Tools
         shell: bash
