@@ -13,8 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: canvas, os: macos-26, sha: 7b366296314fa5e730c5afbd1906e0cea4c4b4ad, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: webrtc tde2e OpenH264 speech-native}
-          - {name: canvas-intel, os: macos-26-intel, sha: 7b366296314fa5e730c5afbd1906e0cea4c4b4ad, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: webrtc tde2e OpenH264 speech-native}
+          - {name: stories-intel, os: macos-26-intel, sha: 4c046f153c5e03d5c2a7e6951fe878dd67f9b3bc, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -63,7 +62,7 @@ jobs:
           for l in ${{ matrix.skip }}; do sed -i '' -e "/^declare -a libs=/s/ \"$l\"//" -e "/^declare -a libs=/s/(\"$l\" /(/" scripts/configure_frameworks.sh; done
           python3 - '${{ matrix.skip }}' <<'P'
           import re,sys
-          p="scripts/configure_frameworks.sh"; t=open(p).read(); n={"webrtc":"webrtc","tde2e":"tde2e","OpenH264":"OpenH264","speech-native":"SpeechNative"}
+          p="scripts/configure_frameworks.sh"; t=open(p).read(); n={"webrtc":"webrtc","tde2e":"tde2e","OpenH264":"OpenH264","speech-native":"SpeechNative","nova-engine":"NovaEngine"}
           a,b=[m for m in re.findall(r"^declare -a lib(?:s|name)=.*$",t,re.M)]; c=b
           for s in sys.argv[1].split():
               if s in n: c=re.sub(r'"%s" ?'%n[s],"",c)
@@ -72,6 +71,14 @@ jobs:
           bash scripts/configure_frameworks.sh > ../lib.log 2>&1; echo "configure exit $?"
           tail -4 ../lib.log | cut -c1-250; grep -nE 'error(\[|:)|note: .* failed' ../lib.log | cut -c1-300 | head -30; ls submodules/libwebp/SharedHeaders/libwebp/include
           grep -E '^build-timing|did not produce|BUILD FAILED|error:' ../lib.log | cut -c1-250 | sort | uniq -c | sort -rn | head -60; find core-xprojects -name '*.a' -path '*build*' | head -60; true
+      - name: Stand-in for the script engine
+        shell: bash
+        run: |
+          cd t; mkdir -p ../nv/h/NovaEngineFFI; cp submodules/nova/nova_embed_ffi/include/nova_engine.h ../nv/h/NovaEngineFFI/
+          printf 'module NovaEngineFFI {\n    header "nova_engine.h"\n    export *\n}\n' > ../nv/h/NovaEngineFFI/module.modulemap
+          echo 'int nova_stand_in = 0;' > ../nv/s.c; clang -c -arch x86_64 ../nv/s.c -o ../nv/s.o; libtool -static -o ../nv/libnova_embed_ffi.a ../nv/s.o
+          D=third-party/widget-sandbox/packages/nova-engine; mkdir -p $D; rm -rf $D/NovaEngineFFI.xcframework
+          xcodebuild -create-xcframework -library ../nv/libnova_embed_ffi.a -headers ../nv/h -output $D/NovaEngineFFI.xcframework
       - name: Package
         shell: bash
         run: |
@@ -79,7 +86,7 @@ jobs:
           set +eo pipefail; cd t; P=$1; F=$2
           swift build --package-path packages/$P --target $P -Xswiftc -Xfrontend -Xswiftc -disable-availability-checking > ../b.log 2>&1; c=$?
           grep -E 'error:' ../b.log | sort -u | cut -c1-300 | head -40; tail -3 ../b.log | cut -c1-300; echo "$P build exit $c"; [ $c = 0 ] || exit $c
-          L="-Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|webrtc/webrtc|output/lib|dav1d/lib|tde2e/lib)|speech-native/build/|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
+          L="-Xlinker -undefined -Xlinker dynamic_lookup -Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|webrtc/webrtc|output/lib|dav1d/lib|tde2e/lib)|speech-native/build/|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
           swift test --package-path packages/$P --filter "$F" -Xswiftc -Xfrontend -Xswiftc -disable-availability-checking $L > ../e.log 2>&1; c=$?
           grep -E 'error:|Fatal|Undefined|referenced from|duplicate' ../e.log | sort -u | cut -c1-300 | head -40
           grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; echo "$P tests exit $c"; exit $c
