@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: stories-tests, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine webrtc}
+          - {name: stories-tests, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -71,6 +71,13 @@ jobs:
           bash scripts/configure_frameworks.sh > ../lib.log 2>&1; echo "configure exit $?"
           tail -4 ../lib.log | cut -c1-250; grep -nE 'error(\[|:)|note: .* failed' ../lib.log | cut -c1-300 | head -30; ls submodules/libwebp/SharedHeaders/libwebp/include
           grep -E '^build-timing|did not produce|BUILD FAILED|error:' ../lib.log | cut -c1-250 | sort | uniq -c | sort -rn | head -60; find core-xprojects -name '*.a' -path '*build*' | head -60; true
+      - uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            t/core-xprojects
+            t/submodules/libwebp/SharedHeaders
+          key: mac-intel-libs-webrtc-${{ github.run_id }}
       - name: Stand-in for the script engine
         shell: bash
         run: |
