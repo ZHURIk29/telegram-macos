@@ -14,7 +14,7 @@ jobs:
       matrix:
         include:
           - {tree: base, sha: e65684a93b941bc1d0a6f98b53950f402c2e2c57}
-          - {tree: change, sha: f4929a23e1929154f38619ce7b21fdae4098ff3a}
+          - {tree: change, sha: 698aa2e5a2928c972e25b35b94c4d007aea5f300}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
