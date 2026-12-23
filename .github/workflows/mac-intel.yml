@@ -6,14 +6,15 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.package }} ${{ matrix.os }}
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26-intel, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {os: macos-26-intel, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {os: macos-26, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -35,7 +36,7 @@ jobs:
           df -h . | tail -1; xcodebuild -version; uname -m
           C=submodules/telegram-ios/submodules; made=""
           for d in $C/TelegramCore/FlatSerialization/Sources $C/TelegramCore/SyncCore/SwiftPMGenerated $C/TelegramCore/Sources/State/Core/SwiftPMGenerated $C/Postbox/Sources/SwiftPMGenerated $C/TelegramApi/Sources/SwiftPMGenerated $C/TelegramApi/ObjC/SwiftPMGenerated $C/TelegramApi/Tests/SwiftPMGenerated; do [ -d $d ] || { mkdir -p $d; made="$made $d"; }; done
-          swift package --package-path packages/${{ matrix.package }} show-dependencies --format flatlist > ../deps.txt 2> ../deps.err || { grep error: ../deps.err | cut -c1-400; ! grep error: ../deps.err | grep -vqE 'does not contain a binary artifact|fatalError|(LeanSyncCoreC|FlatSerialization). is empty' || exit 1; }
+          swift package --package-path packages/ImageCanvasUI show-dependencies --format flatlist > ../deps.txt 2> ../deps.err || { grep error: ../deps.err | cut -c1-400; ! grep error: ../deps.err | grep -vqE 'does not contain a binary artifact|fatalError|(LeanSyncCoreC|FlatSerialization). is empty' || exit 1; }
           wc -l < ../deps.txt; for d in $made; do rm -rf $d; done
       - name: Tools
         shell: bash
@@ -55,6 +56,10 @@ jobs:
         run: |
           set +eo pipefail
           cd t; sed -i '' -e 's/^set -euo pipefail/set -uo pipefail/' -e 's/^        exit 1$/        continue/' scripts/configure_frameworks.sh
+          python3 - <<'P'
+          p="scripts/configure_frameworks.sh"; t=open(p).read(); a="-destination 'generic/platform=macOS'\n"; b="for (( i=0; i<${arraylength}; i++ ));"; assert t.count(a)==1 and t.count(b)==1
+          t=t.replace(a,"-destination 'generic/platform=macOS' || echo \"note: $LIB failed\"\n").replace(b,"set +e\n"+b); open(p,"w").write(t)
+          P
           for l in ${{ matrix.skip }}; do sed -i '' -e "/^declare -a libs=/s/ \"$l\"//" -e "/^declare -a libs=/s/(\"$l\" /(/" scripts/configure_frameworks.sh; done
           python3 - '${{ matrix.skip }}' <<'P'
           import re,sys
@@ -65,25 +70,23 @@ jobs:
           t=t.replace(b,c); open(p,"w").write(t); print(a); print(c)
           P
           bash scripts/configure_frameworks.sh > ../lib.log 2>&1; echo "configure exit $?"
-          tail -12 ../lib.log | cut -c1-250
+          tail -4 ../lib.log | cut -c1-250; grep -nE 'error(\[|:)|note: .* failed' ../lib.log | cut -c1-300 | head -30; ls submodules/libwebp/SharedHeaders/libwebp/include
           grep -E '^build-timing|did not produce|BUILD FAILED|error:' ../lib.log | cut -c1-250 | sort | uniq -c | sort -rn | head -60; find core-xprojects -name '*.a' -path '*build*' | head -60; true
-      - name: Portable
+      - name: Canvas
         shell: bash
         run: |
-          set +eo pipefail
-          cd t; git diff --stat | tail -5
-          if [ ${{ matrix.package }} = StoriesUI ]; then mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
-          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "q", platforms: [.macOS(.v10_13)], targets: [.target(name: "StoryMorphMotion"), .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"])])\n' > ../q/Package.swift
-          swift test --package-path ../q 2>&1 | grep -E 'error:|COMPARE|Executed|failed'; fi; true
-      - name: Build
+          cat > one.sh <<'X'
+          set +eo pipefail; cd t; P=$1; F=$2
+          swift build --package-path packages/$P --target $P > ../b.log 2>&1; c=$?
+          grep -E 'error:' ../b.log | sort -u | cut -c1-300 | head -40; tail -3 ../b.log | cut -c1-300; echo "$P build exit $c"; [ $c = 0 ] || exit $c
+          L="-Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|output/lib|dav1d/lib)|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
+          swift test --package-path packages/$P --filter "$F" $L > ../e.log 2>&1; c=$?
+          grep -E 'error:|Fatal|Undefined|referenced from|duplicate' ../e.log | sort -u | cut -c1-300 | head -40
+          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; echo "$P tests exit $c"; exit $c
+          X
+          bash one.sh ImageCanvasUI 'ImageCanvasUITests|CanvasMetricsTests'
+      - name: Stories
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
-          set +eo pipefail; cd t; swift build --package-path packages/${{ matrix.package }} --target ${{ matrix.package }} > ../b.log 2>&1; c=$?
-          grep -E 'error:' ../b.log | sort -u | cut -c1-300 | head -60; tail -5 ../b.log | cut -c1-300; echo "build exit $c"; exit $c
-      - name: Tests
-        shell: bash
-        run: |
-          set +eo pipefail; cd t; L="-Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|webrtc/webrtc|output/lib|dav1d/lib|tde2e/lib)|speech-native/build/|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
-          swift test --package-path packages/${{ matrix.package }} --filter '${{ matrix.suite }}|CanvasMetricsTests' $L > ../e.log 2>&1; c=$?
-          grep -E 'error:|Fatal|Undefined|referenced from|duplicate' ../e.log | sort -u | cut -c1-300 | head -60
-          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; tail -6 ../e.log | cut -c1-300; echo "exit $c"; exit $c
+          cd t; git fetch -q origin 6f659702c88eca47ffab73c539fa9452b6fe6e8f && git checkout -q FETCH_HEAD -- packages/StoriesUI && cd .. && bash one.sh StoriesUI StoryMorph
