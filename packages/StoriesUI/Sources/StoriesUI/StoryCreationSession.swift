@@ -684,16 +684,16 @@ private final class StoryCreationSession {
         let videoDuration: Double?
         var location: StoryCreationSourceLocation?
         var collage: StoryVideoCollage?
-        var rawCollage: StoryVideoComposition?
+        var rawCollage: PlatformMovie?
         var imported = false
         var cameraCapture = false
         var videoStart: Double = 0
 
         func videoFrame(at time: Double) -> CGImage? {
             if let rawCollage {
-                return StoryCreationRendering.videoPreview(rawCollage.asset, at: time, composition: rawCollage.video)
+                return StoryCreationRendering.videoPreview(rawCollage, at: time)
             }
-            return StoryCreationRendering.videoPreview(AVURLAsset(url: file.url), at: time)
+            return StoryCreationRendering.videoPreview(storyMovieFile(file.url), at: time)
         }
     }
 
@@ -801,7 +801,7 @@ private final class StoryCreationSession {
 
     private var noteCamera: StoryCreationCamera?
     private var note: StoryCreationVideoNote?
-    private var playbackComposition: StoryVideoComposition?
+    private var playbackComposition: PlatformMovie?
     private var insetGesture: InsetPlacementGesture?
     private var videoInsetSelected = false
     private var noteRecording = false
@@ -1549,8 +1549,8 @@ private final class StoryCreationSession {
             var source: Source?
             if let retainedCollage {
                 source = retainedCollage.compose().flatMap { composition in
-                    let image = StoryCreationRendering.videoPreview(composition.asset, at: adjustments.coverTime ?? 0, composition: composition.video)
-                        ?? StoryCreationRendering.videoPreview(composition.asset, composition: composition.video)
+                    let image = StoryCreationRendering.videoPreview(composition, at: adjustments.coverTime ?? 0)
+                        ?? StoryCreationRendering.videoPreview(composition)
                     return image.map { Source(file: file, frame: $0, videoDuration: retainedCollage.duration, collage: retainedCollage, rawCollage: composition) }
                 }
             } else if let photo = StoryCreationRendering.photoResult(file.url), let frame = photo.image {
@@ -1558,7 +1558,8 @@ private final class StoryCreationSession {
             } else {
                 let asset = AVURLAsset(url: file.url)
                 let duration = asset.duration.seconds
-                if duration.isFinite, duration > 0, let frame = StoryCreationRendering.videoPreview(asset, at: adjustments.coverTime ?? 0) ?? StoryCreationRendering.videoPreview(asset) {
+                if duration.isFinite, duration > 0, let movie = storyMovieFile(file.url),
+                   let frame = StoryCreationRendering.videoPreview(movie, at: adjustments.coverTime ?? 0) ?? StoryCreationRendering.videoPreview(movie) {
                     source = Source(file: file, frame: frame, videoDuration: duration, location: adjustments.sourceLocation ?? storyVideoLocation(asset), videoStart: asset.tracks(withMediaType: .video).first?.timeRange.start.seconds ?? 0)
                 }
             }
@@ -1689,9 +1690,11 @@ private final class StoryCreationSession {
         timeline.setThumbnails([])
         guard source.videoDuration != nil else { return }
         let raw = AVURLAsset(url: source.file.url)
-        let dual = note.flatMap { $0.timing.dualVideo == nil ? nil : $0.compose(base: raw, range: 0...(source.videoDuration ?? 0)) }
+        let dual = note.flatMap { note in
+            note.timing.dualVideo == nil ? nil : storyMovieFile(source.file.url).flatMap { note.compose(base: $0, range: 0...(source.videoDuration ?? 0)) }
+        }
         let composition = source.rawCollage ?? dual
-        loadTimelineThumbs(asset: composition?.asset ?? raw, composition: composition?.video, size: CGSize(width: 70, height: 44), into: timeline, disposable: thumbnails)
+        loadTimelineThumbs(asset: composition?.nativeAsset as? AVAsset ?? raw, composition: composition?.nativePictures as? AVVideoComposition, size: CGSize(width: 70, height: 44), into: timeline, disposable: thumbnails)
     }
 
     private func updatePreview(animated: Bool = false, frame: CGImage? = nil) {
@@ -1768,9 +1771,9 @@ private final class StoryCreationSession {
             stageLayer.playerLayer.player = nil
             return
         }
-        let asset: AVAsset = source.rawCollage?.asset ?? AVURLAsset(url: source.file.url)
+        let asset: AVAsset = source.rawCollage?.nativeAsset as? AVAsset ?? AVURLAsset(url: source.file.url)
         let item = AVPlayerItem(asset: asset)
-        item.videoComposition = source.rawCollage?.video
+        item.videoComposition = source.rawCollage?.nativePictures as? AVVideoComposition
         playbackComposition = source.rawCollage
         installVideoItem(item, on: AVPlayer())
     }
@@ -1803,11 +1806,12 @@ private final class StoryCreationSession {
 
     private func preparePlayback() {
         guard playbackNeedsComposition, let player, let source, let duration = source.videoDuration else { return }
-        let asset = AVURLAsset(url: source.file.url)
-        playbackComposition = StoryCreationRendering.assembleVideo(asset: asset, range: 0...duration, adjustments: adjustments,
+        guard let movie = storyMovieFile(source.file.url) else { return }
+        playbackComposition = StoryCreationRendering.assembleVideo(base: movie, range: 0...duration, adjustments: adjustments,
             canvas: canvasEdits, note: note, collage: source.collage, soundtrack: soundtrack) ?? source.rawCollage
-        let item = AVPlayerItem(asset: playbackComposition?.asset ?? asset)
-        item.videoComposition = playbackComposition?.video ?? StoryCreationRendering.videoComposition(asset: asset, adjustments: adjustments, canvas: canvasEdits)
+        let shown = playbackComposition ?? StoryCreationRendering.plainVideo(movie, adjustments: adjustments, canvas: canvasEdits)
+        let item = AVPlayerItem(asset: shown?.nativeAsset as? AVAsset ?? AVURLAsset(url: source.file.url))
+        item.videoComposition = shown?.nativePictures as? AVVideoComposition
         installVideoItem(item, on: player)
         playbackNeedsComposition = false
     }
@@ -2298,7 +2302,7 @@ private final class StoryCreationSession {
     }
 
     private func updatePlaybackMute() {
-        player?.currentItem?.audioMix = playbackComposition?.audioMix(muted: adjustments.muted == true)
+        player?.currentItem?.audioMix = playbackComposition?.nativeVolumes(muted: adjustments.muted == true) as? AVAudioMix
         player?.isMuted = noteCamera != nil || (playbackComposition == nil && adjustments.muted == true)
     }
 
@@ -3101,7 +3105,7 @@ private final class StoryCreationSession {
             }
             let swaps = (take.swapped ? [0.0] : []) + take.switches.map { max(0, $0 - mainStart) }
             let video = StoryDualCameraVideo(mainZoom: main.zoom, insetZoom: inset.zoom, swaps: swaps)
-            guard let overlay = StoryCreationRendering.dualCameraNote(main: AVURLAsset(url: main.file.url), inset: inset.file,
+            guard let overlay = StoryCreationRendering.dualCameraNote(main: storyMovieFile(main.file.url), inset: inset.file,
                                                                       offset: insetStart - mainStart, corner: take.corner, video: video) else {
                 finishCameraCapture(fallback, zoom: fallbackZoom, lostDualCamera: true)
                 return

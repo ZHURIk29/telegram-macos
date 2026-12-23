@@ -194,22 +194,24 @@ public enum PlatformMovieContainer {
     case mov
 }
 
-public protocol PlatformMovieFile: AnyObject {
+public protocol PlatformMovieFrames: AnyObject {
+    func frame(at seconds: Double, maximumSize: CGSize) -> PlatformImage?
+}
+
+public protocol PlatformMovieFile: PlatformMovieFrames {
     var url: URL { get }
     var duration: Double { get }
     var title: String? { get }
     var video: PlatformMovieTrack? { get }
     var audio: [PlatformMovieTrack] { get }
-    func frame(at seconds: Double, maximumSize: CGSize) -> PlatformImage?
     func readSound(sampleRate: Int, _ body: (_ samples: [UInt8], _ seconds: Double) -> Void)
 }
 
-public protocol PlatformMovie: AnyObject {
+public protocol PlatformMovie: PlatformMovieFrames {
     var size: CGSize { get }
     var nativeAsset: AnyObject { get }
     var nativePictures: AnyObject { get }
     func nativeVolumes(muted: Bool) -> AnyObject?
-    func frame(at seconds: Double, maximumSize: CGSize) -> PlatformImage?
     func export(to url: URL, as container: PlatformMovieContainer, range: PlatformMovieRange?, muted: Bool,
                 completed: @escaping (Bool) -> Void) -> PlatformMovieExport?
 }

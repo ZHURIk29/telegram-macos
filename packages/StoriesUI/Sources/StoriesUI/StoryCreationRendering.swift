@@ -1,7 +1,7 @@
 import Colors; import ImageDecodeXPC
 import Foundation
-import AVFoundation
 import LoomAppKit
+import PlatformServices
 import SwiftSignalKit
 import TelegramCore
 
@@ -266,10 +266,9 @@ struct StoryCreationFraming: Codable {
     }
 
     static func forVideoImport(_ url: URL) -> Self? {
-        let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first else { return nil }
-        let size = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform).standardized.size
-        guard size.width >= size.height, let poster = StoryCreationRendering.videoPreview(asset) else { return nil }
+        guard let movie = storyMovieFile(url), let track = movie.video else { return nil }
+        let size = track.orientedSize
+        guard size.width >= size.height, let poster = StoryCreationRendering.videoPreview(movie) else { return nil }
         return forImport(poster)
     }
 
@@ -504,25 +503,20 @@ enum StoryCreationRendering {
         return renderer.image(small.applying(.blur(sigma: 4)), in: small.extent)?.cgImage
     }
 
-    static func videoPreview(_ asset: AVAsset, at time: Double = 0, composition: AVVideoComposition? = nil) -> CGImage? {
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = composition == nil
-        generator.videoComposition = composition
-        generator.maximumSize = CGSize(width: 1080, height: 1920)
-        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
-        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
-        return try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil)
+    static let previewSize = CGSize(width: 1080, height: 1920)
+
+    static func videoPreview(_ movie: PlatformMovieFrames?, at time: Double = 0) -> CGImage? {
+        movie?.frame(at: time, maximumSize: previewSize)?.cgImage
     }
 
-    static func dualCameraNote(main: AVAsset, inset: StoryDraftFile, offset: Double, corner: StoryDualCameraCorner, video: StoryDualCameraVideo) -> StoryCreationVideoNote? {
-        guard offset.isFinite, let baseTrack = main.tracks(withMediaType: .video).first else { return nil }
-        let insetAsset = AVURLAsset(url: inset.url)
-        guard let insetTrack = insetAsset.tracks(withMediaType: .video).first else { return nil }
-        let duration = insetTrack.timeRange.duration.seconds
-        let start = baseTrack.timeRange.start.seconds + max(0, offset)
+    static func dualCameraNote(main: PlatformMovieFile?, inset: StoryDraftFile, offset: Double, corner: StoryDualCameraCorner, video: StoryDualCameraVideo) -> StoryCreationVideoNote? {
+        guard offset.isFinite, let baseTrack = main?.video,
+              let insetTrack = storyMovieFile(inset.url)?.video else { return nil }
+        let duration = insetTrack.range.duration.seconds
+        let start = baseTrack.range.start.seconds + max(0, offset)
         let timing = StoryCreationVideoNote.Timing(start: start, duration: duration, trimStart: max(0, -offset), trimEnd: duration,
             placement: corner.placement(in: CGSize(width: 9, height: 16)), dualVideo: video)
-        return timing.isValid && timing.start < baseTrack.timeRange.end.seconds ? StoryCreationVideoNote(file: inset, timing: timing) : nil
+        return timing.isValid && timing.start < baseTrack.range.end.seconds ? StoryCreationVideoNote(file: inset, timing: timing) : nil
     }
 
     static func renderCaptureZoom(_ file: StoryDraftFile, zoom: StoryCaptureZoom) -> Signal<StoryDraftFile?, NoError> {
@@ -532,104 +526,84 @@ enum StoryCreationRendering {
                 subscriber.putCompletion()
                 return EmptyDisposable
             }
-            let asset = AVURLAsset(url: file.url)
-            guard let track = asset.tracks(withMediaType: .video).first, let export = cameraExport(asset) else {
+            guard let movie = storyMovieFile(file.url), let track = movie.video else {
                 subscriber.putNext(nil)
                 subscriber.putCompletion()
                 return EmptyDisposable
             }
-            let videoStart = track.timeRange.start.seconds
-            export.videoComposition = AVMutableVideoComposition.pictures(of: asset) { zoom.frame($0, at: $1.seconds - videoStart) }
-            return runExport(export, fileType: .mov, retaining: file, subscriber: subscriber) { $0 }
+            let videoStart = track.range.start.seconds
+            let edit = PlatformMovieEdit(pictures: .filter { zoom.frame($0, at: $1.seconds - videoStart) })
+            return runExport(Platform.current.movies?.movie(movie, edit), as: .mov, retaining: file, subscriber: subscriber) { $0 }
         } |> runOn(queue)
     }
 
     static func joinCameraSegments(_ segments: [StoryRecordedSegment]) -> Signal<StoryDraftFile?, NoError> {
         return Signal { subscriber in
-            guard let (asset, composition) = cameraSegmentComposition(segments), let export = cameraExport(asset) else {
-                subscriber.putNext(nil)
-                subscriber.putCompletion()
-                return EmptyDisposable
-            }
-            export.videoComposition = composition
-            return runExport(export, fileType: .mov, retaining: segments, subscriber: subscriber) { $0 }
+            runExport(cameraSegmentMovie(segments), as: .mov, retaining: segments, subscriber: subscriber) { $0 }
         } |> runOn(queue)
     }
 
-    private static func cameraExport(_ asset: AVAsset) -> AVAssetExportSession? {
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality),
-              export.supportedFileTypes.contains(.mov) else { return nil }
-        return export
-    }
-
-    private static func runExport<Output>(_ export: AVAssetExportSession, fileType: AVFileType, retaining sources: Any,
-                                          subscriber: Subscriber<Output?, NoError>, output: @escaping (StoryDraftFile) -> Output?) -> Disposable {
-        let suffix = fileType == .mov ? "mov" : "mp4"
-        let file = StoryDraftFile.temporary(suffix)
-        export.outputURL = file.url
-        export.outputFileType = fileType
-        export.exportAsynchronously {
-            subscriber.putNext(export.status == .completed ? output(file) : nil)
+    private static func runExport<Output>(_ movie: PlatformMovie?, as container: PlatformMovieContainer, range: PlatformMovieRange? = nil, muted: Bool = false,
+                                          retaining sources: Any, subscriber: Subscriber<Output?, NoError>,
+                                          output: @escaping (StoryDraftFile) -> Output?) -> Disposable {
+        let file = StoryDraftFile.temporary(container == .mov ? "mov" : "mp4")
+        let export = movie?.export(to: file.url, as: container, range: range, muted: muted) { succeeded in
+            subscriber.putNext(succeeded ? output(file) : nil)
             subscriber.putCompletion()
             _ = sources
         }
-        return ActionDisposable { export.cancelExport() }
+        guard let export else {
+            subscriber.putNext(nil)
+            subscriber.putCompletion()
+            return EmptyDisposable
+        }
+        return ActionDisposable { export.cancel() }
     }
 
-    private static func cameraSegmentComposition(_ segments: [StoryRecordedSegment]) -> (AVComposition, AVVideoComposition)? {
+    private static func cameraSegmentMovie(_ segments: [StoryRecordedSegment]) -> PlatformMovie? {
         struct Part {
-            let start: CMTime
-            let end: CMTime
-            let transform: CGAffineTransform
+            let start: PlatformMovieTime
+            let end: PlatformMovieTime
+            let transform: AffineTransform
             let zoom: StoryCaptureZoom
         }
-        let asset = AVMutableComposition()
-        guard let video = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let audio = asset.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-        let maximum = CMTime(seconds: maximumVideoDuration, preferredTimescale: 600)
+        let maximum = PlatformMovieTime(seconds: maximumVideoDuration)
         var size: CGSize?
-        var cursor = CMTime.zero
+        var cursor = PlatformMovieTime.zero
         var parts: [Part] = []
-        do {
-            for segment in segments {
-                let source = AVURLAsset(url: segment.file.url)
-                guard let track = source.tracks(withMediaType: .video).first else { return nil }
-                let duration = min(track.timeRange.duration, maximum - cursor)
-                guard duration > .zero else { break }
-                let range = CMTimeRange(start: track.timeRange.start, duration: duration)
-                try video.insertTimeRange(range, of: track, at: cursor)
-                if let sourceAudio = source.tracks(withMediaType: .audio).first {
-                    let overlap = CMTimeRangeGetIntersection(range, otherRange: sourceAudio.timeRange)
-                    if overlap.duration > .zero {
-                        try audio.insertTimeRange(overlap, of: sourceAudio, at: cursor + (overlap.start - range.start))
-                    }
-                }
-                let end = cursor + duration
-                parts.append(Part(start: cursor, end: end, transform: track.preferredTransform, zoom: segment.zoom))
-                if size == nil {
-                    let oriented = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform).standardized.size
-                    let crop = cropRect(in: oriented, zoom: 1, offset: .zero)
-                    size = videoSize(cappedWidth: min(1080, crop.width))
-                }
-                cursor = end
+        var video: [PlatformMovieEdit.Clip] = []
+        var audio: [PlatformMovieEdit.Clip] = []
+        for segment in segments {
+            guard let source = storyMovieFile(segment.file.url), let track = source.video else { return nil }
+            let duration = min(track.range.duration, maximum - cursor)
+            guard duration > .zero else { break }
+            let range = PlatformMovieRange(start: track.range.start, end: track.range.start + duration)
+            video.append(.init(url: source.url, track: track.id, source: range, position: cursor))
+            if let sound = source.audio.first, let overlap = range.intersection(sound.range) {
+                audio.append(.init(url: source.url, track: sound.id, source: overlap, position: cursor + (overlap.start - range.start)))
             }
-        } catch {
-            return nil
+            let end = cursor + duration
+            parts.append(Part(start: cursor, end: end, transform: track.transform, zoom: segment.zoom))
+            if size == nil {
+                let crop = cropRect(in: track.orientedSize, zoom: 1, offset: .zero)
+                size = videoSize(cappedWidth: min(1080, crop.width))
+            }
+            cursor = end
         }
         guard let size, let last = parts.last else { return nil }
-        if audio.segments.isEmpty {
-            asset.removeTrack(audio)
-        }
         let timeline = parts
-        let composition = AVMutableVideoComposition.pictures(of: asset) { source, time in
+        var edit = PlatformMovieEdit(pictures: .filter { source, time in
             let part = timeline.first { time < $0.end } ?? last
             let zoomed = part.zoom.frame(source.transformed(by: part.transform), at: (time - part.start).seconds)
             let bounds = zoomed.extent
             let crop = cropRect(in: bounds.size, zoom: 1, offset: .zero).offsetBy(dx: bounds.minX, dy: bounds.minY)
             return framed(zoomed, crop: crop, scale: size.width / crop.width, angle: 0, backdrop: nil)
+        }, size: size)
+        _ = edit.addVideo(video)
+        if !audio.isEmpty {
+            edit.audio.append(.init(clips: audio, sound: .overlay, isRequired: true))
         }
-        composition.renderSize = size
-        return (asset, composition)
+        return Platform.current.movies?.movie(edit)
     }
 
     static func videoRange(duration: Double, start: Double?, end: Double?) -> ClosedRange<Double> {
@@ -639,13 +613,13 @@ enum StoryCreationRendering {
         return lower ... upper
     }
 
-    static func videoComposition(asset: AVAsset, adjustments: StoryCreationDrafts.Adjustments, canvas: (any StoryCanvasEdits)? = nil, timeOffset: Double = 0) -> AVVideoComposition? {
-        guard let track = asset.tracks(withMediaType: .video).first else { return nil }
-        let size = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform).standardized.size
-        guard let processor = videoFrameProcessor(size: size, adjustments: adjustments, canvas: canvas) else { return nil }
-        let composition = AVMutableVideoComposition.pictures(of: asset) { processor.render($0, $1.seconds + timeOffset, nil) }
-        composition.renderSize = processor.size
-        return composition
+    static func videoEdit(_ track: PlatformMovieTrack?, adjustments: StoryCreationDrafts.Adjustments, canvas: (any StoryCanvasEdits)? = nil, timeOffset: Double = 0) -> PlatformMovieEdit? {
+        guard let track, let processor = videoFrameProcessor(size: track.orientedSize, adjustments: adjustments, canvas: canvas) else { return nil }
+        return PlatformMovieEdit(pictures: .filter { processor.render($0, $1.seconds + timeOffset, nil) }, size: processor.size)
+    }
+
+    static func plainVideo(_ movie: PlatformMovieFile, adjustments: StoryCreationDrafts.Adjustments, canvas: (any StoryCanvasEdits)?) -> PlatformMovie? {
+        videoEdit(movie.video, adjustments: adjustments, canvas: canvas).flatMap { Platform.current.movies?.movie(movie, $0) }
     }
 
     struct VideoFrameProcessor {
@@ -736,93 +710,69 @@ enum StoryCreationRendering {
         }
     }
 
-    static func assembleVideo(asset: AVAsset, range: ClosedRange<Double>, adjustments: StoryCreationDrafts.Adjustments,
+    static func assembleVideo(base: PlatformMovieFile, range: ClosedRange<Double>, adjustments: StoryCreationDrafts.Adjustments,
                               canvas: (any StoryCanvasEdits)?, note: StoryCreationVideoNote?, collage: StoryVideoCollage?,
-                              soundtrack: StoryCreationAudioTrack?, photoFrames: ((Double) -> CGImage?)? = nil) -> StoryVideoComposition? {
+                              soundtrack: StoryCreationAudioTrack?, photoFrames: ((Double) -> CGImage?)? = nil) -> PlatformMovie? {
         if let collage {
             return collage.compose(range: range, adjustments: adjustments, canvas: canvas, note: note, soundtrack: soundtrack)
         }
         if let note {
-            return note.compose(base: asset, range: range, adjustments: adjustments, canvas: canvas, soundtrack: soundtrack)
+            return note.compose(base: base, range: range, adjustments: adjustments, canvas: canvas, soundtrack: soundtrack)
         }
         guard let soundtrack else { return nil }
-        return composeWithSoundtrack(base: asset, range: range, adjustments: adjustments, canvas: canvas, soundtrack: soundtrack, photoFrames: photoFrames)
+        return composeWithSoundtrack(base: base, range: range, adjustments: adjustments, canvas: canvas, soundtrack: soundtrack, photoFrames: photoFrames)
     }
 
-    private static func composeWithSoundtrack(base: AVAsset, range: ClosedRange<Double>, adjustments: StoryCreationDrafts.Adjustments,
+    private static func composeWithSoundtrack(base: PlatformMovieFile, range: ClosedRange<Double>, adjustments: StoryCreationDrafts.Adjustments,
                                               canvas: (any StoryCanvasEdits)?, soundtrack: StoryCreationAudioTrack,
-                                              photoFrames: ((Double) -> CGImage?)?) -> StoryVideoComposition? {
-        guard let source = base.tracks(withMediaType: .video).first else { return nil }
-        let asset = AVMutableComposition()
-        guard let track = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-        let requested = CMTimeRange(start: CMTime(seconds: range.lowerBound, preferredTimescale: 600),
-                                    end: CMTime(seconds: range.upperBound, preferredTimescale: 600))
-        let clip = CMTimeRangeGetIntersection(source.timeRange, otherRange: requested)
-        guard clip.duration > .zero, (try? track.insertTimeRange(clip, of: source, at: .zero)) != nil else { return nil }
-        track.preferredTransform = source.preferredTransform
-        let originalAudio = StoryCreationVideoNote.insertAudio(from: base, range: clip, in: asset, at: .zero)
-        let soundtrackLevels = soundtrack.insert(in: asset, storyRange: clip.start.seconds...clip.end.seconds)
-        let composition: AVVideoComposition?
+                                              photoFrames: ((Double) -> CGImage?)?) -> PlatformMovie? {
+        guard let track = base.video, let clip = track.range.intersection(.init(range)) else { return nil }
+        var edit: PlatformMovieEdit
         if let photoFrames {
-            let size = source.naturalSize
-            let mutable = AVMutableVideoComposition.pictures(of: asset) { source, time in
+            let size = track.size
+            edit = PlatformMovieEdit(pictures: .filter { source, time in
                 photoFrames(time.seconds).map { storyPicture($0, stretchedTo: size) } ?? source
-            }
-            mutable.renderSize = size
-            mutable.frameDuration = CMTime(value: 1, timescale: 30)
-            composition = mutable
+            }, size: size, framesPerSecond: 30)
         } else {
-            composition = videoComposition(asset: asset, adjustments: adjustments, canvas: canvas, timeOffset: clip.start.seconds)
+            guard let video = videoEdit(track, adjustments: adjustments, canvas: canvas, timeOffset: clip.start.seconds) else { return nil }
+            edit = video
         }
-        guard let composition else { return nil }
-        return StoryVideoComposition(asset: asset, video: composition, originalAudio: originalAudio, soundtrackLevels: soundtrackLevels)
+        _ = edit.addVideo([.init(url: base.url, track: track.id, source: clip, position: .zero)])
+        edit.transform = track.transform
+        edit.addSound(of: base, in: clip, at: .zero, as: .original(volume: 1))
+        if let song = storyMovieFile(soundtrack.file.url) {
+            soundtrack.timing.add(song, sourceStart: soundtrack.sourceStart, to: &edit, story: clip.start.seconds...clip.end.seconds)
+        }
+        return Platform.current.movies?.movie(edit)
     }
 
     static func video(_ file: StoryDraftFile, adjustments: StoryCreationDrafts.Adjustments = .init(),
                       note: StoryCreationVideoNote? = nil, canvas: (any StoryCanvasEdits)? = nil, collage: StoryVideoCollage? = nil,
                       soundtrack: StoryCreationAudioTrack? = nil, photoFrames: ((Double) -> CGImage?)? = nil) -> Signal<StoryCreationMedia?, NoError> {
         return Signal { subscriber in
-            let source = AVURLAsset(url: file.url)
-            let range = videoRange(duration: collage?.duration ?? source.duration.seconds, start: adjustments.trimStart, end: adjustments.trimEnd)
+            guard let source = storyMovieFile(file.url) else {
+                subscriber.putNext(nil)
+                subscriber.putCompletion()
+                return EmptyDisposable
+            }
+            let range = videoRange(duration: collage?.duration ?? source.duration, start: adjustments.trimStart, end: adjustments.trimEnd)
             let duration = range.upperBound - range.lowerBound
-            let assembled = assembleVideo(asset: source, range: range, adjustments: adjustments, canvas: canvas, note: note,
+            let assembled = assembleVideo(base: source, range: range, adjustments: adjustments, canvas: canvas, note: note,
                                           collage: collage, soundtrack: soundtrack, photoFrames: photoFrames)
-            let asset: AVAsset = assembled?.asset ?? source
-            guard duration > 0, (note == nil && collage == nil && soundtrack == nil) || assembled != nil,
-                  let composition = assembled?.video ?? videoComposition(asset: asset, adjustments: adjustments, canvas: canvas) else {
+            let isPlain = note == nil && collage == nil && soundtrack == nil
+            guard duration > 0, let movie = assembled ?? (isPlain ? plainVideo(source, adjustments: adjustments, canvas: canvas) : nil) else {
                 subscriber.putNext(nil)
                 subscriber.putCompletion()
                 return EmptyDisposable
             }
-
-
-            guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-                subscriber.putNext(nil)
-                subscriber.putCompletion()
-                return EmptyDisposable
-            }
-            export.shouldOptimizeForNetworkUse = true
-            export.videoComposition = composition
-            if let assembled {
-                export.audioMix = assembled.audioMix(muted: adjustments.muted == true)
-            } else if adjustments.muted == true {
-                let mix = AVMutableAudioMix()
-                mix.inputParameters = asset.tracks(withMediaType: .audio).map { track in
-                    let parameters = AVMutableAudioMixInputParameters(track: track)
-                    parameters.setVolume(0, at: .zero)
-                    return parameters
-                }
-                export.audioMix = mix
-            }
-            if assembled == nil {
-                export.timeRange = CMTimeRange(start: CMTime(seconds: range.lowerBound, preferredTimescale: 600),
-                                               duration: CMTime(seconds: duration, preferredTimescale: 600))
-            }
-            return runExport(export, fileType: .mp4, retaining: (file, note, collage, soundtrack), subscriber: subscriber) { result in
-                let outputAsset = AVURLAsset(url: result.url)
+            let start = PlatformMovieTime(seconds: range.lowerBound)
+            let trim = assembled == nil ? PlatformMovieRange(start: start, end: start + PlatformMovieTime(seconds: duration)) : nil
+            return runExport(movie, as: .mp4, range: trim, muted: adjustments.muted == true,
+                             retaining: (file, note, collage, soundtrack), subscriber: subscriber) { result in
+                let written = storyMovieFile(result.url)
                 let selectedCover = adjustments.coverTime.map { max(0, min($0 - range.lowerBound, duration - 0.1)) }
-                guard let preview = videoPreview(outputAsset, at: selectedCover ?? 0) ?? videoPreview(outputAsset) else { return nil }
-                return StoryCreationMedia(preview: preview, dimensions: PixelDimensions(composition.renderSize),
+                guard let preview = videoPreview(written, at: selectedCover ?? 0) ?? videoPreview(written) else { return nil }
+                return StoryCreationMedia(preview: preview, dimensions: PixelDimensions(movie.size),
                     content: .video(result, duration: duration, coverTime: selectedCover),
                     mediaAreas: (adjustments.link.map { [$0.area] } ?? []) + (canvas?.mediaAreas ?? []))
             }
