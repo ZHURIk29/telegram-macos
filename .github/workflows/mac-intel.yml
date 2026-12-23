@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: stories-tests, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine}
+          - {name: stories-tests, os: macos-26-intel, sha: 51bb50cb70a13fb25e58b8bf6da66f1d4f0ecb0d, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
