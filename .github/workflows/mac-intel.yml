@@ -6,8 +6,8 @@ permissions:
   contents: read
 jobs:
   movies:
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: macos-26-intel
+    timeout-minutes: 120
     steps:
       - name: Sources
         run: |
