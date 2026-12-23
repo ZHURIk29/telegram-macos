@@ -1,30 +1,8 @@
-import AVFoundation
 import LoomAppKit
+import PlatformServices
 import SwiftSignalKit
 
-struct StoryVideoComposition {
-    let asset: AVComposition
-    let video: AVVideoComposition
-    let originalAudio: [AVCompositionTrack]
-    var audioLevels: [CMPersistentTrackID: Float] = [:]
-    var soundtrackLevels: [CMPersistentTrackID: Float] = [:]
-
-    func audioMix(muted: Bool) -> AVAudioMix? {
-        guard muted || !audioLevels.isEmpty || !soundtrackLevels.isEmpty else { return nil }
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = originalAudio.map { track in
-            let parameters = AVMutableAudioMixInputParameters(track: track)
-            parameters.setVolume(muted ? 0 : (audioLevels[track.trackID] ?? 1), at: .zero)
-            return parameters
-        } + asset.tracks(withMediaType: .audio).compactMap { track in
-            guard let volume = soundtrackLevels[track.trackID] else { return nil }
-            let parameters = AVMutableAudioMixInputParameters(track: track)
-            parameters.setVolume(volume, at: .zero)
-            return parameters
-        }
-        return mix
-    }
-}
+func storyMovieFile(_ url: URL) -> PlatformMovieFile? { Platform.current.movies?.file(url) }
 
 struct StoryCollageTile {
     private final class PosterCache {
@@ -56,24 +34,22 @@ struct StoryCollageTile {
             self.videoStart = 0
             self.hasAudio = false
         } else {
-            let asset = AVURLAsset(url: file.url)
-            guard let track = asset.tracks(withMediaType: .video).first,
-                  track.timeRange.duration.seconds.isFinite, track.timeRange.duration.seconds > 0,
-                  let frame = StoryCreationRendering.videoPreview(asset, at: track.timeRange.start.seconds) else { return nil }
+            guard let movie = storyMovieFile(file.url), let track = movie.video, !track.range.isEmpty,
+                  let frame = StoryCreationRendering.videoPreview(movie, at: track.range.start.seconds) else { return nil }
             self.poster = frame
-            self.videoDuration = track.timeRange.duration.seconds
-            self.videoStart = track.timeRange.start.seconds
-            self.hasAudio = !asset.tracks(withMediaType: .audio).isEmpty
+            self.videoDuration = track.range.duration.seconds
+            self.videoStart = track.range.start.seconds
+            self.hasAudio = !movie.audio.isEmpty
         }
     }
 
-    func finalPoster(for asset: AVAsset, at time: Double) -> CGImage {
+    func finalPoster(for movie: PlatformMovieFile, at time: Double) -> CGImage {
         cache.lock.lock()
         defer { cache.lock.unlock() }
         if let frame = cache.frame, frame.time == time {
             return frame.image
         }
-        let image = StoryCreationRendering.videoPreview(asset, at: time) ?? poster
+        let image = StoryCreationRendering.videoPreview(movie, at: time) ?? poster
         cache.frame = (time, image)
         return image
     }
@@ -86,13 +62,13 @@ struct StoryCollageTile {
 
 private struct StoryCollageVideoCell {
     let frame: CGRect
-    let trackId: CMPersistentTrackID?
-    let transform: CGAffineTransform
+    let track: Int?
+    let transform: AffineTransform
     let poster: PlatformPicture
     let framing: StoryCollageFraming
 
     var frozen: Self {
-        return .init(frame: frame, trackId: nil, transform: .identity, poster: poster, framing: framing)
+        return .init(frame: frame, track: nil, transform: .identity, poster: poster, framing: framing)
     }
 }
 
@@ -107,89 +83,53 @@ struct StoryVideoCollage {
     }
 
     func compose(range: ClosedRange<Double>? = nil, adjustments: StoryCreationDrafts.Adjustments = .init(),
-                 canvas: (any StoryCanvasEdits)? = nil, note: StoryCreationVideoNote? = nil, soundtrack: StoryCreationAudioTrack? = nil) -> StoryVideoComposition? {
+                 canvas: (any StoryCanvasEdits)? = nil, note: StoryCreationVideoNote? = nil, soundtrack: StoryCreationAudioTrack? = nil) -> PlatformMovie? {
         let range = range ?? 0...duration
         guard tiles.count == grid.count, range.lowerBound >= 0, range.upperBound <= duration + 0.001,
               range.upperBound > range.lowerBound,
               let processor = StoryCreationRendering.videoFrameProcessor(size: Self.size, adjustments: adjustments, canvas: canvas) else { return nil }
         let size = Self.size
-        let asset = AVMutableComposition()
-        var originalAudio: [AVCompositionTrack] = []
-        var audioLevels: [CMPersistentTrackID: Float] = [:]
-        var inputs: [(cell: StoryCollageVideoCell, duration: CMTime)] = []
+        var edit = PlatformMovieEdit(size: processor.size, framesPerSecond: 30)
+        var inputs: [(cell: StoryCollageVideoCell, duration: PlatformMovieTime)] = []
         for (tile, frame) in zip(tiles, grid.frames(in: CGRect(origin: .zero, size: size))) {
             let rect = CGRect(x: frame.minX, y: size.height - frame.maxY, width: frame.width, height: frame.height)
             guard let tileRange = tile.range else {
-                inputs.append((StoryCollageVideoCell(frame: rect, trackId: nil, transform: .identity, poster: storyPicture(tile.poster), framing: tile.framing), .zero))
+                inputs.append((StoryCollageVideoCell(frame: rect, track: nil, transform: .identity, poster: storyPicture(tile.poster), framing: tile.framing), .zero))
                 continue
             }
-            let source = AVURLAsset(url: tile.file.url)
-            guard let track = source.tracks(withMediaType: .video).first else { return nil }
-            let tileStart = track.timeRange.start + CMTime(seconds: tileRange.lowerBound, preferredTimescale: 600)
-            let tileEnd = min(track.timeRange.end, track.timeRange.start + CMTime(seconds: tileRange.upperBound, preferredTimescale: 600))
-            let lastFrameTime = max(tileStart.seconds, tileEnd.seconds - 1.0 / 30.0)
-            let poster = storyPicture(tile.finalPoster(for: source, at: lastFrameTime))
-            let start = tileStart + CMTime(seconds: range.lowerBound, preferredTimescale: 600)
-            let end = min(tileEnd, tileStart + CMTime(seconds: range.upperBound, preferredTimescale: 600))
-            guard end > start else {
-                inputs.append((StoryCollageVideoCell(frame: rect, trackId: nil, transform: .identity, poster: poster, framing: tile.framing), .zero))
+            guard let source = storyMovieFile(tile.file.url), let track = source.video else { return nil }
+            let shown = StoryTileClip(track: track.range, trim: tileRange, story: range)
+            let poster = storyPicture(tile.finalPoster(for: source, at: shown.lastFrame))
+            guard let clip = shown.clip else {
+                inputs.append((StoryCollageVideoCell(frame: rect, track: nil, transform: .identity, poster: poster, framing: tile.framing), .zero))
                 continue
             }
-            let clip = CMTimeRange(start: start, end: end)
-            guard let output = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-                  (try? output.insertTimeRange(clip, of: track, at: .zero)) != nil else { return nil }
-            let tracks = StoryCreationVideoNote.insertAudio(from: source, range: clip, in: asset, at: .zero)
-            originalAudio += tracks
-            if tile.playbackVolume != 1 {
-                for track in tracks {
-                    audioLevels[track.trackID] = tile.playbackVolume
-                }
-            }
-            inputs.append((StoryCollageVideoCell(frame: rect, trackId: output.trackID, transform: track.preferredTransform,
-                poster: poster, framing: tile.framing), clip.duration))
+            let index = edit.addVideo([.init(url: source.url, track: track.id, source: clip, position: .zero)])
+            edit.addSound(of: source, in: clip, at: .zero, as: .original(volume: tile.playbackVolume))
+            inputs.append((StoryCollageVideoCell(frame: rect, track: index, transform: track.transform, poster: poster, framing: tile.framing), clip.duration))
         }
-        var noteSegment: (trackId: CMPersistentTrackID, transform: CGAffineTransform, placement: StoryCreationVideoNote.Placement, start: CMTime, end: CMTime)?
+        var noteSegment: (track: Int, transform: AffineTransform, placement: StoryCreationVideoNote.Placement, shown: PlatformMovieRange)?
         if let note, let overlap = note.timing.overlap(from: range.lowerBound, to: range.upperBound),
            let noteTime = note.timing.noteTime(at: overlap.start) {
-            let source = AVURLAsset(url: note.file.url)
-            guard let track = source.tracks(withMediaType: .video).first,
-                  let output = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-            let clipStart = track.timeRange.start + CMTime(seconds: noteTime, preferredTimescale: 600)
-            let clipEnd = min(track.timeRange.end, clipStart + CMTime(seconds: overlap.end - overlap.start, preferredTimescale: 600))
-            let clip = CMTimeRange(start: clipStart, end: clipEnd)
-            let position = CMTime(seconds: overlap.start - range.lowerBound, preferredTimescale: 600)
-            if clipEnd > clipStart {
-                guard (try? output.insertTimeRange(clip, of: track, at: position)) != nil else { return nil }
-                _ = StoryCreationVideoNote.insertAudio(from: source, range: clip, in: asset, at: position)
-                noteSegment = (output.trackID, track.preferredTransform, note.timing.placement ?? .init(), position, position + clip.duration)
+            guard let source = storyMovieFile(note.file.url), let track = source.video else { return nil }
+            if let clip = StoryNoteClip(track: track.range, noteTime: noteTime, duration: overlap.end - overlap.start,
+                                        position: PlatformMovieTime(seconds: overlap.start - range.lowerBound)) {
+                let index = edit.addVideo([.init(url: source.url, track: track.id, source: clip.clip, position: clip.position)])
+                edit.addSound(of: source, in: clip.clip, at: clip.position, as: .overlay)
+                noteSegment = (index, track.transform, note.timing.placement ?? .init(), clip.shown)
             }
         }
         var boundaries = Set(inputs.map(\.duration) + [.zero])
         if let noteSegment {
-            boundaries.insert(noteSegment.start)
-            boundaries.insert(noteSegment.end)
+            boundaries.formUnion([noteSegment.shown.start, noteSegment.shown.end])
         }
-        let sorted = boundaries.sorted()
-        guard sorted.count > 1 else { return nil }
-        let video = AVMutableVideoComposition()
-        video.renderSize = processor.size
-        video.frameDuration = CMTime(value: 1, timescale: 30)
-        video.customVideoCompositorClass = MacVideoCompositor.self
-        video.instructions = zip(sorted, sorted.dropFirst()).map { start, end in
-            let cells = inputs.map { cell, duration in
-                if start >= duration {
-                    return cell.frozen
-                }
-                return cell
-            }
-            let note = noteSegment.flatMap { segment in
-                start >= segment.start && start < segment.end ? (trackId: segment.trackId, transform: segment.transform, placement: segment.placement) : nil
-            }
-            let trackIDs = cells.compactMap(\.trackId) + (note.map { [$0.trackId] } ?? [])
-            return MacVideoInstruction(timeRange: CMTimeRange(start: start, end: end), trackIDs: trackIDs) { time, frames in
+        edit.pictures = .scenes(PlatformMovieRange.between(boundaries).map { shown in
+            let cells = inputs.map { cell, duration in shown.start >= duration ? cell.frozen : cell }
+            let note = noteSegment.flatMap { $0.shown.contains(shown.start) ? $0 : nil }
+            return PlatformMovieEdit.Scene(range: shown, tracks: cells.compactMap(\.track) + (note.map { [$0.track] } ?? [])) { time, frames in
                 var result = storyPictures.color(PlatformColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(origin: .zero, size: StoryVideoCollage.size))
                 for cell in cells {
-                    let image = cell.trackId.flatMap(frames)?.transformed(by: cell.transform) ?? cell.poster
+                    let image = cell.track.flatMap(frames)?.transformed(by: cell.transform) ?? cell.poster
                     let extent = image.extent
                     guard extent.width > 0, extent.height > 0 else { continue }
                     let display = cell.framing.imageFrame(size: extent.size, in: cell.frame, topDown: false)
@@ -200,15 +140,17 @@ struct StoryVideoCollage {
                     result = positioned.cropped(to: cell.frame).composited(over: result)
                 }
                 let note = note.flatMap { note in
-                    frames(note.trackId).map {
+                    frames(note.track).map {
                         StoryCreationVideoNote.Frame(image: $0.transformed(by: note.transform), placement: note.placement)
                     }
                 }
                 return processor.render(result, time.seconds + range.lowerBound, note)
             }
+        })
+        if let soundtrack, let song = storyMovieFile(soundtrack.file.url) {
+            soundtrack.timing.add(song, sourceStart: soundtrack.sourceStart, to: &edit, story: range)
         }
-        return StoryVideoComposition(asset: asset, video: video, originalAudio: originalAudio, audioLevels: audioLevels,
-            soundtrackLevels: soundtrack?.insert(in: asset, storyRange: range) ?? [:])
+        return Platform.current.movies?.movie(edit)
     }
 }
 
@@ -237,71 +179,55 @@ extension StoryCreationVideoNote {
         cache.lock.lock()
         defer { cache.lock.unlock() }
         if cache.frame?.time != time {
-            let asset = AVURLAsset(url: file.url)
-            let image = asset.tracks(withMediaType: .video).first.flatMap { track in
-                StoryCreationRendering.videoPreview(asset, at: track.timeRange.start.seconds + time)
+            let movie = storyMovieFile(file.url)
+            let image = movie?.video.flatMap { track in
+                StoryCreationRendering.videoPreview(movie, at: track.range.start.seconds + time)
             }
             cache.frame = (time, image.map { storyPicture($0) })
         }
         return cache.frame?.image.map { Frame(image: $0, placement: timing.placement ?? .init()) }
     }
 
-    func compose(base: AVAsset, range: ClosedRange<Double>, adjustments: StoryCreationDrafts.Adjustments = .init(),
-                 canvas: (any StoryCanvasEdits)? = nil, soundtrack: StoryCreationAudioTrack? = nil) -> StoryVideoComposition? {
-        guard timing.isValid,
-              let baseTrack = base.tracks(withMediaType: .video).first else { return nil }
+    func compose(base: PlatformMovieFile, range: ClosedRange<Double>, adjustments: StoryCreationDrafts.Adjustments = .init(),
+                 canvas: (any StoryCanvasEdits)? = nil, soundtrack: StoryCreationAudioTrack? = nil) -> PlatformMovie? {
+        guard timing.isValid, let baseTrack = base.video else { return nil }
         let dualVideo = timing.dualVideo
-        let orientedSize = CGRect(origin: .zero, size: baseTrack.naturalSize).applying(baseTrack.preferredTransform).standardized.size
+        let orientedSize = baseTrack.orientedSize
         let dualProcessor = dualVideo.flatMap {
             StoryCreationRendering.dualVideoFrameProcessor(video: $0, sourceSize: orientedSize, adjustments: adjustments, canvas: canvas)
         }
-        let asset = AVMutableComposition()
-        guard let baseLayer = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let processor = dualProcessor?.processor ?? StoryCreationRendering.videoFrameProcessor(size: orientedSize, adjustments: adjustments, canvas: canvas) else { return nil }
-        let start = CMTime(seconds: range.lowerBound, preferredTimescale: 600)
-        let end = CMTime(seconds: range.upperBound, preferredTimescale: 600)
-        let sourceRange = CMTimeRangeGetIntersection(baseTrack.timeRange, otherRange: CMTimeRange(start: start, end: end))
-        guard sourceRange.duration > .zero,
-              (try? baseLayer.insertTimeRange(sourceRange, of: baseTrack, at: .zero)) != nil else { return nil }
+        guard let processor = dualProcessor?.processor ?? StoryCreationRendering.videoFrameProcessor(size: orientedSize, adjustments: adjustments, canvas: canvas),
+              let sourceRange = baseTrack.range.intersection(.init(range)) else { return nil }
+        var edit = PlatformMovieEdit(size: processor.size, framesPerSecond: 30)
+        let baseIndex = edit.addVideo([.init(url: base.url, track: baseTrack.id, source: sourceRange, position: .zero)])
+        edit.addSound(of: base, in: sourceRange, at: .zero, as: .original(volume: 1))
 
-        var originalAudio = Self.insertAudio(from: base, range: sourceRange, in: asset, at: .zero)
-        let noteAsset = AVURLAsset(url: file.url)
-        var noteID: CMPersistentTrackID?
-        var noteTransform = CGAffineTransform.identity
-        var noteOffset = CMTime.zero
-        var noteDuration = CMTime.zero
+        var noteIndex: Int?
+        var noteTransform = AffineTransform.identity
+        var noteShown = PlatformMovieRange(start: .zero, end: .zero)
         if let overlap = timing.overlap(from: sourceRange.start.seconds, to: sourceRange.end.seconds), dualVideo?.showsInset != false {
-            guard let track = noteAsset.tracks(withMediaType: .video).first,
-                  let layer = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-            let startInNote = track.timeRange.start + CMTime(seconds: timing.trimStart + overlap.start - timing.start, preferredTimescale: 600)
-            let requested = CMTimeRange(start: startInNote, duration: CMTime(seconds: overlap.end - overlap.start, preferredTimescale: 600))
-            let clip = CMTimeRangeGetIntersection(track.timeRange, otherRange: requested)
-            noteOffset = CMTime(seconds: overlap.start, preferredTimescale: 600) - sourceRange.start
-            if clip.duration > .zero {
-                guard (try? layer.insertTimeRange(clip, of: track, at: noteOffset)) != nil else { return nil }
-                let insetAudio = Self.insertAudio(from: noteAsset, range: clip, in: asset, at: noteOffset)
-                if dualVideo != nil { originalAudio += insetAudio }
-                noteID = layer.trackID
-                noteTransform = track.preferredTransform
-                noteDuration = clip.duration
+            guard let source = storyMovieFile(file.url), let track = source.video else { return nil }
+            let position = PlatformMovieTime(seconds: overlap.start) - sourceRange.start
+            noteShown = PlatformMovieRange(start: position, end: position)
+            if let clip = StoryNoteClip(track: track.range, noteTime: timing.trimStart + overlap.start - timing.start,
+                                        duration: overlap.end - overlap.start, position: position) {
+                noteIndex = edit.addVideo([.init(url: source.url, track: track.id, source: clip.clip, position: position)])
+                edit.addSound(of: source, in: clip.clip, at: position, as: dualVideo == nil ? .overlay : .original(volume: 1))
+                noteTransform = track.transform
+                noteShown = clip.shown
             }
         }
 
-        let output = AVMutableVideoComposition()
-        output.customVideoCompositorClass = MacVideoCompositor.self
-        output.frameDuration = CMTime(value: 1, timescale: 30)
-        output.renderSize = processor.size
         let startTime = sourceRange.start.seconds
-        let baseStart = baseTrack.timeRange.start.seconds
+        let baseStart = baseTrack.range.start.seconds
         let insetTimeOffset = startTime - timing.start + timing.trimStart
-        output.instructions = StoryNoteSegment.around(note: noteOffset, noteOffset + noteDuration, from: .zero, to: sourceRange.duration).map { segment in
-            let base = baseLayer.trackID
-            let baseTransform = baseTrack.preferredTransform
-            let inset = segment.showsNote ? noteID : nil
-            let insetTransform = noteTransform
-            let placement = timing.placement ?? .init()
-            return MacVideoInstruction(timeRange: CMTimeRange(start: segment.start, end: segment.end), trackIDs: [base] + (inset.map { [$0] } ?? [])) { moment, frames in
-                guard let source = frames(base) else { return nil }
+        let baseTransform = baseTrack.transform
+        let insetTransform = noteTransform
+        let placement = timing.placement ?? .init()
+        edit.pictures = .scenes(StoryNoteSegment.around(note: noteShown.start, noteShown.end, from: .zero, to: sourceRange.duration).map { segment in
+            let inset = segment.showsNote ? noteIndex : nil
+            return .init(range: .init(start: segment.start, end: segment.end), tracks: [baseIndex] + (inset.map { [$0] } ?? [])) { moment, frames in
+                guard let source = frames(baseIndex) else { return nil }
                 let main = Self.upright(source, transform: baseTransform)
                 let note = inset.flatMap(frames).map {
                     Frame(image: Self.upright($0, transform: insetTransform), placement: placement)
@@ -313,146 +239,73 @@ extension StoryCreationVideoNote {
                 }
                 return processor.render(main, time + startTime, note)
             }
+        })
+        if let soundtrack, let song = storyMovieFile(soundtrack.file.url) {
+            soundtrack.timing.add(song, sourceStart: soundtrack.sourceStart, to: &edit, story: sourceRange.start.seconds...sourceRange.end.seconds)
         }
-        return StoryVideoComposition(asset: asset, video: output, originalAudio: originalAudio,
-            soundtrackLevels: soundtrack?.insert(in: asset, storyRange: sourceRange.start.seconds...sourceRange.end.seconds) ?? [:])
+        return Platform.current.movies?.movie(edit)
     }
 
-    private static func upright(_ frame: PlatformPicture, transform: CGAffineTransform) -> PlatformPicture {
+    private static func upright(_ frame: PlatformPicture, transform: AffineTransform) -> PlatformPicture {
         let image = frame.transformed(by: transform)
         return image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
     }
+}
 
-    static func insertAudio(from asset: AVAsset, range: CMTimeRange, in composition: AVMutableComposition, at time: CMTime) -> [AVCompositionTrack] {
-        return asset.tracks(withMediaType: .audio).compactMap { track in
-            let clip = CMTimeRangeGetIntersection(track.timeRange, otherRange: range)
-            guard clip.duration > .zero,
-                  let layer = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid),
-                  (try? layer.insertTimeRange(clip, of: track, at: time + clip.start - range.start)) != nil else { return nil }
-            return layer
-        }
+extension PlatformMovieRange {
+    init(_ seconds: ClosedRange<Double>) {
+        self.init(start: PlatformMovieTime(seconds: seconds.lowerBound), end: PlatformMovieTime(seconds: seconds.upperBound))
+    }
+}
+
+extension PlatformMovieTrack {
+    var orientedSize: CGSize {
+        let transform = CGAffineTransform(a: transform.m11, b: transform.m12, c: transform.m21, d: transform.m22, tx: transform.tX, ty: transform.tY)
+        return CGRect(origin: .zero, size: size).applying(transform).standardized.size
     }
 }
 
 extension StoryCreationAudioTrack {
     init?(file: StoryDraftFile, start: Double = 0, maximumDuration: Double, title: String? = nil) {
-        let asset = AVURLAsset(url: file.url)
-        guard let track = asset.tracks(withMediaType: .audio).first else { return nil }
-        let duration = track.timeRange.duration.seconds
-        let sourceStart = track.timeRange.start.seconds
-        guard duration.isFinite, duration > 0, sourceStart.isFinite, maximumDuration > 0 else { return nil }
+        guard let movie = storyMovieFile(file.url), let track = movie.audio.first else { return nil }
+        let duration = track.range.duration.seconds
+        guard duration > 0, maximumDuration > 0 else { return nil }
         self.file = file
         self.duration = duration
-        self.sourceStart = sourceStart
-        self.title = title ?? asset.commonMetadata.first { $0.commonKey == .commonKeyTitle }?.stringValue
-            ?? file.url.deletingPathExtension().lastPathComponent
+        self.sourceStart = track.range.start.seconds
+        self.title = title ?? movie.title ?? file.url.deletingPathExtension().lastPathComponent
         self.timing = Timing(start: start, trim: 0...min(duration, maximumDuration))
     }
 
-    func insert(in asset: AVMutableComposition, storyRange: ClosedRange<Double>) -> [CMPersistentTrackID: Float] {
-        guard let clip = timing.clip(in: storyRange, sourceStart: sourceStart) else { return [:] }
-        let source = AVURLAsset(url: file.url)
-        let range = CMTimeRange(start: CMTime(seconds: clip.sourceTime, preferredTimescale: 600),
-                                duration: CMTime(seconds: clip.duration, preferredTimescale: 600))
-        let destination = CMTime(seconds: clip.storyTime, preferredTimescale: 600)
-        let tracks = StoryCreationVideoNote.insertAudio(from: source, range: range, in: asset, at: destination)
-        return Dictionary(uniqueKeysWithValues: tracks.map { ($0.trackID, volume) })
-    }
-
     func waveform() -> [Double] {
-        let asset = AVURLAsset(url: file.url)
-        guard let track = asset.tracks(withMediaType: .audio).first,
-              let reader = try? AVAssetReader(asset: asset) else { return [] }
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 8000, AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
-        ])
-        guard reader.canAdd(output) else { return [] }
-        reader.add(output)
-        guard reader.startReading() else { return [] }
         var waveform = StoryWaveform(duration: duration)
-        while let sample = output.copyNextSampleBuffer(), let data = CMSampleBufferGetDataBuffer(sample) {
-            var bytes = [UInt8](repeating: 0, count: CMBlockBufferGetDataLength(data) / 2 * 2)
-            guard !bytes.isEmpty,
-                  CMBlockBufferCopyDataBytes(data, atOffset: 0, dataLength: bytes.count, destination: &bytes) == noErr else { continue }
-            waveform.add(bytes, at: CMSampleBufferGetPresentationTimeStamp(sample).seconds - sourceStart)
+        guard let movie = storyMovieFile(file.url), !movie.audio.isEmpty else { return [] }
+        var isRead = false
+        movie.readSound(sampleRate: 8000) { samples, time in
+            isRead = true
+            waveform.add(samples, at: time - sourceStart)
         }
-        return waveform.levels
+        return isRead ? waveform.levels : []
     }
 
     static func makePhotoVideo(_ image: CGImage, duration: Double) -> Signal<StoryDraftFile?, NoError> {
         return Signal { subscriber in
-            let complete: (StoryDraftFile?) -> Void = { subscriber.putNext($0); subscriber.putCompletion() }
-
             let file = StoryDraftFile.temporary("mp4")
             let size = StoryPhotoVideoSize(imageWidth: image.width)
-            guard duration.isFinite, duration > 0, let writer = try? AVAssetWriter(outputURL: file.url, fileType: .mp4) else {
-                complete(nil)
-                return EmptyDisposable
+            let picture = storyPicture(image, stretchedTo: CGSize(width: size.width, height: size.height))
+            let export = duration.isFinite && duration > 0 ? Platform.current.movies?.write(
+                PlatformStillMovie(picture: picture, width: size.width, height: size.height, framesPerSecond: Int32(StoryPhotoVideoSize.framesPerSecond),
+                                   frameCount: StoryPhotoVideoSize.frameCount(duration: duration), duration: duration),
+                to: file.url
+            ) { succeeded in
+                subscriber.putNext(succeeded ? file : nil)
+                subscriber.putCompletion()
+            } : nil
+            if export == nil {
+                subscriber.putNext(nil)
+                subscriber.putCompletion()
             }
-            let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height
-            ])
-            let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: size.width, kCVPixelBufferHeightKey as String: size.height
-            ])
-            guard writer.canAdd(input) else {
-                complete(nil)
-                return EmptyDisposable
-            }
-            writer.add(input)
-            guard writer.startWriting() else {
-                complete(nil)
-                return EmptyDisposable
-            }
-            writer.startSession(atSourceTime: .zero)
-            var buffer: CVPixelBuffer?
-            if let pool = adaptor.pixelBufferPool {
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
-            }
-            guard let buffer else {
-                writer.cancelWriting()
-                complete(nil)
-                return EmptyDisposable
-            }
-            storyPictures.renderer(managesColor: true).draw(storyPicture(image, stretchedTo: CGSize(width: size.width, height: size.height)), into: buffer)
-            let queue = DispatchQueue(label: "StoryAudioPhotoWriter")
-            let frames = StoryPhotoVideoSize.frameCount(duration: duration)
-            var index = 0
-            var finished = false
-            input.requestMediaDataWhenReady(on: queue) {
-                guard !finished else { return }
-                guard writer.status == .writing else {
-                    finished = true
-                    complete(nil)
-                    return
-                }
-                while input.isReadyForMoreMediaData, index < frames {
-                    guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: CMTimeScale(StoryPhotoVideoSize.framesPerSecond))) else {
-                        finished = true
-                        writer.cancelWriting()
-                        complete(nil)
-                        return
-                    }
-                    index += 1
-                }
-                if index == frames {
-                    finished = true
-                    writer.endSession(atSourceTime: CMTime(seconds: duration, preferredTimescale: 600))
-                    input.markAsFinished()
-                    writer.finishWriting {
-                        complete(writer.status == .completed ? file : nil)
-                    }
-                }
-            }
-            return ActionDisposable {
-                queue.async {
-                    if writer.status == .writing {
-                        writer.cancelWriting()
-                    }
-                }
-            }
+            return ActionDisposable { export?.cancel() }
         } |> runOn(Queue.concurrentDefaultQueue())
     }
 }

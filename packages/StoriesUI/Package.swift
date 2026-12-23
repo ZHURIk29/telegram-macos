@@ -7,10 +7,11 @@ import Foundation
 let package = Package(
     name: "StoriesUI",
     products: [.library(name: "StoriesUI", targets: ["StoriesUI"])],
+    dependencies: [.package(name: "PlatformServices", path: "../PlatformServices")],
     targets: [
-        .target(name: "StoriesUI", path: "Sources/StoriesUI/VideoNote"),
+        .target(name: "StoriesUI", dependencies: ["PlatformServices"], path: "Sources/StoriesUI/VideoNote"),
         .target(name: "StoryMorphMotion"),
-        .testTarget(name: "StoriesUITests", dependencies: ["StoriesUI"], path: "Tests/StoriesUITests/VideoNote"),
+        .testTarget(name: "StoriesUITests", dependencies: ["StoriesUI", "PlatformServices"], path: "Tests/StoriesUITests/VideoNote"),
         .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"]),
     ]
 )
