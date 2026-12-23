@@ -35,7 +35,9 @@ jobs:
         shell: bash
         run: |
           set +eo pipefail
-          brew install -q ninja meson nasm yasm autoconf libtool automake pkg-config cmake 2>&1 | grep -iE '^error' ; which cargo cmake ninja nasm; true
+          python3 -m venv $HOME/v && $HOME/v/bin/pip -q install meson ninja; echo "$HOME/v/bin" >> $GITHUB_PATH; export PATH="$HOME/v/bin:$PATH"
+          for x in cmake nasm yasm autoconf automake pkg-config; do which $x > /dev/null || { s=$(date +%s); timeout 1200 brew install -q $x > brew-$x.log 2>&1 || gtimeout 1200 brew install -q $x >> brew-$x.log 2>&1; echo "$x $(( $(date +%s) - s ))s"; }; done
+          which cargo cmake ninja meson nasm yasm autoconf automake glibtool pkg-config; true
       - name: Generator
         shell: bash
         run: |
