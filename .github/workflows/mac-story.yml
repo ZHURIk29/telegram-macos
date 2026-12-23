@@ -1,7 +1,7 @@
-name: mac-canvas
+name: mac-story
 on:
   push:
-    branches: [mac-canvas]
+    branches: [mac-story]
 permissions:
   contents: read
 jobs:
@@ -13,8 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tree: change, package: ImageCanvasUI, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a}
-          - {tree: base, package: ImageCanvasUI, sha: 15d55d0f27b9b4d2d632bd8455c94e69dec926ca}
+          - {tree: change, package: StoriesUI, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
@@ -38,15 +37,21 @@ jobs:
         run: |
           brew install -q ffmpeg@7 2>&1 | tail -2; F=$(brew --prefix ffmpeg@7); ls $F/include
           B=t/submodules/telegram-ios/submodules/FFMpegBinding; mkdir -p $B/SharedHeaders/ffmpeg; ln -s $F/include $B/SharedHeaders/ffmpeg/include
+      - name: Portable
+        shell: bash
+        run: |
+          mkdir p; cp -R t/packages/StoriesUI/Sources/StoryMorphMotion p/; mkdir -p q/Sources q/Tests; cp -R p/StoryMorphMotion q/Sources/; cp -R t/packages/StoriesUI/Tests/StoryMorphMotionTests q/Tests/; cp OldMorphCompare.swift.txt q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "q", platforms: [.macOS(.v10_13)], targets: [.target(name: "StoryMorphMotion"), .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"])])\n' > q/Package.swift
+          swift test --package-path q 2>&1 | grep -E 'error:|COMPARE|Executed|failed'
       - name: Build
         shell: bash
         run: |
-          set +eo pipefail; cd t; swift build --package-path packages/ImageCanvasUI --target ImageCanvasUI > ../b.log 2>&1; c=$?
-          grep -E 'error:|warning: .*EditImageCanvas' ../b.log | sort -u | cut -c1-300 | head -60; grep -E 'ImageCanvasUI/.*warning:' ../b.log | sort -u | cut -c1-260 | head -30; tail -5 ../b.log | cut -c1-300; echo "build exit $c"; exit $c
+          set +eo pipefail; cd t; swift build --package-path packages/StoriesUI --target StoriesUI > ../b.log 2>&1; c=$?
+          grep -E 'error:|warning: .*StoryMorph' ../b.log | sort -u | cut -c1-300 | head -60; grep -E 'StoriesUI/.*warning:' ../b.log | sort -u | cut -c1-260 | head -30; tail -5 ../b.log | cut -c1-300; echo "build exit $c"; exit $c
       - name: Tests
         shell: bash
         run: |
           set +eo pipefail; cd t; F=$(brew --prefix ffmpeg@7); L=""; for l in avcodec avformat avutil swresample swscale; do L="$L -Xlinker -l$l"; done
-          swift test --package-path packages/ImageCanvasUI -Xlinker -L$F/lib $L > ../e.log 2>&1; c=$?
+          swift test --package-path packages/StoriesUI -Xlinker -L$F/lib $L > ../e.log 2>&1; c=$?
           grep -E 'error:|Fatal|Undefined|referenced from' ../e.log | sort -u | cut -c1-300 | head -60
           grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; tail -8 ../e.log | cut -c1-300; echo "exit $c"; exit $c
