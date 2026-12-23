@@ -1,7 +1,7 @@
 name: mac-intel
 on:
   push:
-    branches: [mac-intel]
+    branches: [mac-canvas-now]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: stories-intel, os: macos-26-intel, sha: 4c046f153c5e03d5c2a7e6951fe878dd67f9b3bc, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine}
+          - {name: canvas-short, os: macos-26-intel, sha: 29e7b9aefa162dbefbfb66b8cb455e86c81c64f8, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: tde2e nova-engine webrtc}
+          - {name: canvas-full, os: macos-26-intel, sha: 29e7b9aefa162dbefbfb66b8cb455e86c81c64f8, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: tde2e nova-engine}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
