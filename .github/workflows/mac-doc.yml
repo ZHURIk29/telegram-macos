@@ -1,7 +1,7 @@
-name: mac-doc
+name: mac-editor
 on:
   push:
-    branches: [mac-doc]
+    branches: [mac-editor]
 permissions:
   contents: read
 jobs:
@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tree: base, sha: 7da2c74a8cb12920ff0fb7ce52b48f35f70db399}
-          - {tree: change, sha: b5aefff1b2ae651968d83ee6783b1adc38abd43a}
+          - {tree: base, sha: e65684a93b941bc1d0a6f98b53950f402c2e2c57}
+          - {tree: change, sha: 1a9673cef26710ddee68b9a132aa5fcf2ecc2086}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
@@ -24,23 +24,12 @@ jobs:
           git clone -q --filter=blob:none --no-checkout https://github.com/ZHURIk29/telegram-macos.git t; cd t
           git cat-file -e ${{ matrix.sha }} 2>/dev/null || git fetch -q https://github.com/TelegramMessenger/telegram-macos.git loom
           git checkout -q ${{ matrix.sha }}
-          sed -i '' 's/request in { request.cancel() }/request in { if #available(macOS 10.15, *) { request.cancel() } }/' packages/DocumentXPC/Sources/DocumentServer/DocumentParser.swift; git diff --stat
           for m in packages/Loom submodules/regex submodules/libprisma submodules/tlottie third-party/twidget submodules/nova submodules/tinyasr; do git submodule update -q --init --depth 1 -- $m || echo "error: no $m"; done
-          rmdir submodules/telegram-ios; git clone -q --depth 1 --filter=blob:none https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          rmdir submodules/telegram-ios; git clone -q --depth 1 --filter=blob:none --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
           rm -rf submodules/telegram-ios/submodules/RingBuffer; ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
-      - name: Compare
-        if: matrix.tree == 'change'
+      - name: Tests
         shell: bash
         run: |
-          cd t; D=packages/DocumentXPC; T=$D/Tests/DocumentXPCTests; cp ../Compare.swift.txt $T/CompareTests.swift
-          { echo '@testable import DocumentXPC'; git show 38c6e275c6c959d0ce46a9db5033df466999db2d:$D/Sources/DocumentXPC/DocumentSubjectWire.swift | sed -e 's/enum DocumentSubjectWire/enum OldSubjectWire/' -e '/^public struct DocumentLiftedSubject/,/^}/d'; } > $T/OldSubject.swift
-          { echo '@testable import DocumentXPC'; git show 38c6e275c6c959d0ce46a9db5033df466999db2d:$D/Sources/DocumentXPC/DocumentRecognitionPixels.swift | sed -e 's/enum DocumentRecognitionPixels/enum OldRecognitionPixels/' -e '/^public typealias/d'; } > $T/OldPixels.swift
-          I=packages/ImageDecodeXPC; T=$I/Tests/ImageDecodeXPCTests; cp ../ComparePDF.swift.txt $T/ComparePDFTests.swift
-          git show f045f9a162be1126d91e7aabaf45813745900df5:$I/Sources/ImageDecodeServer/ImageDecodePDFEncodedStreams.swift | sed 's/class ImageDecodePDFEncodedStreams/class OldPDFEncodedStreams/' > $T/OldPDF.swift
-      - name: ImageDecodeXPC
-        if: always()
-        shell: bash
-        run: |
-          set +eo pipefail; cd t; brew list webp >/dev/null 2>&1 || brew install -q webp >/dev/null 2>&1; mkdir -p core-xprojects/libwebp/build/libwebp; mkdir -p core-xprojects/libwebp/build/libwebp/lib; cp $(brew --prefix webp)/lib/*.a core-xprojects/libwebp/build/libwebp/lib/; ls core-xprojects/libwebp/build/libwebp/lib | tr '\n' ' '; W=$(brew --prefix webp)/include; mkdir -p core-xprojects/libwebp/build/libwebp/include; cp -R $W/webp core-xprojects/libwebp/build/libwebp/include/; cp $W/webp/*.h core-xprojects/libwebp/build/libwebp/include/; export CPATH=$W/webp:$W; H=submodules/libwebp/SharedHeaders/libwebp; ls $H/include/webp >/dev/null 2>&1 || { mkdir -p $H/include; cp -R $(brew --prefix webp)/include/webp $H/include/; }; rm packages/ImageDecodeXPC/Tests/ImageDecodeXPCTests/LocalImageImportTests.swift; swift test --package-path packages/ImageDecodeXPC > ../img.log 2>&1; c=$?
-          grep -E 'error:|Fatal|COMPARE' ../img.log | sort -u | cut -c1-300 | head -60
-          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../img.log | sort | sed 's/^/T /'; grep Executed ../img.log | tail -1; [ $c = 0 ] || { grep -nE 'not found|undefined|ld:|fatal|warning: Could' ../img.log | cut -c1-300 | head -20; tail -25 ../img.log | cut -c1-400; }; exit $c
+          set +eo pipefail; cd t; swift test --package-path packages/RichTextEditorViews > ../e.log 2>&1; c=$?
+          grep -E 'error:|Fatal|warning: .*BlockQuoteBox' ../e.log | sort -u | cut -c1-300 | head -60
+          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; [ $c = 0 ] || tail -25 ../e.log | cut -c1-400; echo "exit $c"; exit $c
