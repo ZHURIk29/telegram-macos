@@ -1,7 +1,7 @@
 name: mac-intel
 on:
   push:
-    branches: [mac-intel]
+    branches: [mac-story-now]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: stories-intel, os: macos-26-intel, sha: 4c046f153c5e03d5c2a7e6951fe878dd67f9b3bc, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine}
+          - {name: stories-short, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine webrtc}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
