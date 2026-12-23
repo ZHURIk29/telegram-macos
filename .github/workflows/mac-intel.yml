@@ -30,7 +30,8 @@ jobs:
           for m in $(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -vE 'telegram-ios|agent-harness|Sparkle|libtgvoip'); do git submodule update -q --init --recursive --depth 1 -- $m || echo "note: no $m"; done
           rm -rf submodules/telegram-ios; git clone -q --depth 1 --filter=blob:none --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
           cd submodules/telegram-ios; for m in $(git config -f .gitmodules --get-regexp path | awk '{print $2}'); do git submodule update -q --init --recursive --depth 1 -- $m || echo "note: no ios $m"; done; cd ../..
-          python3 ../fixpasskeys.py || exit 1
+          git clone -q --depth 1 --branch mac-intel https://github.com/ZHURIk29/telegram-macos.git ../w
+          python3 ../w/fixpasskeys.py || exit 1
           rm -rf submodules/telegram-ios/submodules/RingBuffer; ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
           df -h . | tail -1; xcodebuild -version; uname -m
           C=submodules/telegram-ios/submodules; made=""
@@ -72,7 +73,7 @@ jobs:
         run: |
           set +eo pipefail
           cd t; git diff --stat | tail -5
-          if [ ${{ matrix.package }} = StoriesUI ]; then git clone -q --depth 1 --branch mac-intel https://github.com/ZHURIk29/telegram-macos.git ../w; mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
+          if [ ${{ matrix.package }} = StoriesUI ]; then mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
           printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "q", platforms: [.macOS(.v10_13)], targets: [.target(name: "StoryMorphMotion"), .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"])])\n' > ../q/Package.swift
           swift test --package-path ../q 2>&1 | grep -E 'error:|COMPARE|Executed|failed'; fi; true
       - name: Build
