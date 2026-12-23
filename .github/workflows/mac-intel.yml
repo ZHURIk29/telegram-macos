@@ -1,7 +1,7 @@
-name: mac-arm
+name: mac-intel
 on:
   push:
-    branches: [mac-arm]
+    branches: [mac-intel]
 permissions:
   contents: read
 jobs:
@@ -13,9 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
-          - {os: macos-15, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
-          - {os: macos-26, package: StoriesUI, suite: StoryMorph, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f, skip: none}
+          - {os: macos-26-intel, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {os: macos-26-intel, package: StoriesUI, suite: StoryMorph, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f, skip: none}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -37,6 +36,12 @@ jobs:
         run: |
           set +eo pipefail
           brew install -q ninja meson nasm yasm autoconf libtool automake pkg-config cmake 2>&1 | grep -iE '^error' ; which cargo cmake ninja nasm; true
+      - name: Generator
+        shell: bash
+        run: |
+          set +eo pipefail
+          git clone -q --depth 1 --branch v24.12.23 https://github.com/google/flatbuffers.git fb && cmake -S fb -B fb/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DFLATBUFFERS_BUILD_TESTS=OFF > fb.log 2>&1 && cmake --build fb/b --target flatc >> fb.log 2>&1 || tail -20 fb.log
+          cp fb/b/flatc t/scripts/flatc && t/scripts/flatc --version && cd t && python3 scripts/prepare-flat-serialization.py
       - name: Libraries
         shell: bash
         run: |
@@ -58,7 +63,7 @@ jobs:
         run: |
           set +eo pipefail
           cd t; git diff --stat | tail -5
-          if [ ${{ matrix.package }} = StoriesUI ]; then git clone -q --depth 1 --branch mac-arm https://github.com/ZHURIk29/telegram-macos.git ../w; mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
+          if [ ${{ matrix.package }} = StoriesUI ]; then git clone -q --depth 1 --branch mac-intel https://github.com/ZHURIk29/telegram-macos.git ../w; mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
           printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "q", platforms: [.macOS(.v10_13)], targets: [.target(name: "StoryMorphMotion"), .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"])])\n' > ../q/Package.swift
           swift test --package-path ../q 2>&1 | grep -E 'error:|COMPARE|Executed|failed'; fi; true
       - name: Build
