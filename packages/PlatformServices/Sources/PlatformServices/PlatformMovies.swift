@@ -78,7 +78,7 @@ public struct PlatformMovieRange: Hashable {
     }
 }
 
-public struct PlatformMovieTrack: Equatable {
+public struct PlatformMovieTrack {
     public let id: Int32
     public let range: PlatformMovieRange
     public let size: CGSize
