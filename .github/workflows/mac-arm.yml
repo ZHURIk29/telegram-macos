@@ -1,0 +1,70 @@
+name: mac-arm
+on:
+  push:
+    branches: [mac-arm]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.package }}
+    runs-on: macos-26
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {package: StoriesUI, suite: StoryMorph, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f, skip: none}
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Sources
+        shell: bash
+        run: |
+          git config --global url.https://github.com/.insteadOf git@github.com:
+          git config --global url.https://gitlab.com/.insteadOf git@gitlab.com:
+          git clone -q --filter=blob:none --no-checkout https://github.com/ZHURIk29/telegram-macos.git t; cd t
+          git checkout -q ${{ matrix.sha }}
+          for m in $(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -vE 'telegram-ios|agent-harness|Sparkle|libtgvoip'); do git submodule update -q --init --recursive --depth 1 -- $m || echo "note: no $m"; done
+          rm -rf submodules/telegram-ios; git clone -q --depth 1 --filter=blob:none --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          cd submodules/telegram-ios; for m in $(git config -f .gitmodules --get-regexp path | awk '{print $2}'); do git submodule update -q --init --recursive --depth 1 -- $m || echo "note: no ios $m"; done; cd ../..
+          df -h . | tail -1; xcodebuild -version; uname -m
+      - name: Tools
+        shell: bash
+        run: |
+          brew install -q ninja meson nasm yasm autoconf libtool automake pkg-config cmake 2>&1 | grep -iE '^error' ; which cargo cmake ninja nasm; true
+      - name: Libraries
+        shell: bash
+        run: |
+          cd t; sed -i '' -e 's/^set -euo pipefail/set -uo pipefail/' -e 's/^        exit 1$/        continue/' scripts/configure_frameworks.sh
+          for l in ${{ matrix.skip }}; do sed -i '' -e "/^declare -a libs=/s/ \"$l\"//" -e "/^declare -a libs=/s/(\"$l\" /(/" scripts/configure_frameworks.sh; done
+          python3 - '${{ matrix.skip }}' <<'P'
+          import re,sys
+          p="scripts/configure_frameworks.sh"; t=open(p).read(); n={"webrtc":"webrtc","tde2e":"tde2e","OpenH264":"OpenH264","speech-native":"SpeechNative"}
+          a,b=[m for m in re.findall(r"^declare -a lib(?:s|name)=.*$",t,re.M)]; c=b
+          for s in sys.argv[1].split():
+              if s in n: c=re.sub(r'"%s" ?'%n[s],"",c)
+          t=t.replace(b,c); open(p,"w").write(t); print(a); print(c)
+          P
+          bash scripts/configure_frameworks.sh > ../lib.log 2>&1; echo "configure exit $?"
+          grep -E '^build-timing|did not produce|BUILD FAILED|error:' ../lib.log | cut -c1-250 | sort | uniq -c | sort -rn | head -60; find core-xprojects -name '*.a' -path '*build*' | head -60; true
+      - name: Portable
+        shell: bash
+        run: |
+          cd t; git diff --stat | tail -5
+          if [ ${{ matrix.package }} = StoriesUI ]; then git clone -q --depth 1 --branch mac-arm https://github.com/ZHURIk29/telegram-macos.git ../w; mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "q", platforms: [.macOS(.v10_13)], targets: [.target(name: "StoryMorphMotion"), .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"])])\n' > ../q/Package.swift
+          swift test --package-path ../q 2>&1 | grep -E 'error:|COMPARE|Executed|failed'; fi; true
+      - name: Build
+        shell: bash
+        run: |
+          set +eo pipefail; cd t; swift build --package-path packages/${{ matrix.package }} --target ${{ matrix.package }} > ../b.log 2>&1; c=$?
+          grep -E 'error:' ../b.log | sort -u | cut -c1-300 | head -60; tail -5 ../b.log | cut -c1-300; echo "build exit $c"; exit $c
+      - name: Tests
+        shell: bash
+        run: |
+          set +eo pipefail; cd t; L="-Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|webrtc/webrtc|output/lib|dav1d/lib|tde2e/lib)|speech-native/build/|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
+          swift test --package-path packages/${{ matrix.package }} --filter '${{ matrix.suite }}|CanvasMetricsTests' $L > ../e.log 2>&1; c=$?
+          grep -E 'error:|Fatal|Undefined|referenced from|duplicate' ../e.log | sort -u | cut -c1-300 | head -60
+          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; tail -6 ../e.log | cut -c1-300; echo "exit $c"; exit $c
