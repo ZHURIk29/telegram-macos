@@ -1,7 +1,7 @@
 name: mac-intel
 on:
   push:
-    branches: [mac-story-now]
+    branches: [mac-story-tests]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: stories-short, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine webrtc}
+          - {name: stories-tests, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine webrtc}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -82,6 +82,15 @@ jobs:
       - name: Package
         shell: bash
         run: |
+          python3 - <<'P'
+          p="t/packages/StoriesUI/Tests/StoriesUITests/StoryCreationColorCubeTests.swift"; s=open(p).read()
+          a="            Float(bitPattern: UInt32(bytes[offset]) | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 3]) << 24)"
+          assert s.count(a)==1
+          open(p,"w").write(s.replace(a,"""            let b0: UInt32 = UInt32(bytes[offset]), b1: UInt32 = UInt32(bytes[offset + 1]) << 8
+                      let b2: UInt32 = UInt32(bytes[offset + 2]) << 16, b3: UInt32 = UInt32(bytes[offset + 3]) << 24
+                      let low: UInt32 = b0 | b1, high: UInt32 = b2 | b3
+                      return Float(bitPattern: low | high)""").replace(".map { offset in",".map { (offset: Int) -> Float in"))
+          P
           cat > one.sh <<'X'
           set +eo pipefail; cd t; P=$1; F=$2
           swift build --package-path packages/$P --target $P -Xswiftc -Xfrontend -Xswiftc -disable-availability-checking > ../b.log 2>&1; c=$?
