@@ -6,15 +6,15 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.tree }}
+    name: ${{ matrix.package }}
     runs-on: macos-26-intel
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {tree: base, sha: e65684a93b941bc1d0a6f98b53950f402c2e2c57}
-          - {tree: change, sha: 7186b3b65ca022b46c80ace866d02a25beb1bc57}
+          - {tree: change, package: NeuralActivityViews, sha: 82bfa823b526718278c55219c2a4cc6a2092085d}
+          - {tree: change, package: RichTextEditorViews, sha: 82bfa823b526718278c55219c2a4cc6a2092085d}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
@@ -33,11 +33,19 @@ jobs:
           G=$C/TelegramCore/SyncCore/SwiftPMGenerated; cat $C/TelegramCore/SyncCore/Package.swift
           mkdir -p $G/src $G/include; echo 'int lean_placeholder(void);' > $G/include/placeholder.h; echo 'int lean_placeholder(void) { return 0; }' > $G/src/placeholder.c
           rm -rf submodules/telegram-ios/submodules/RingBuffer; ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
+      - name: Compare
+        if: matrix.package == 'NeuralActivityViews'
+        shell: bash
+        run: |
+          cd t; V=packages/NeuralActivityViews; T=$V/Tests/NeuralActivityViewsTests; cp ../NeuralCompare.swift.txt $T/NeuralCompareTests.swift
+          O=e65684a93b941bc1d0a6f98b53950f402c2e2c57:$V/Sources/NeuralActivityViews
+          { echo 'import Cocoa'; echo 'import simd'; git show $O/ChatNeuralActivityView.swift | sed -n '/^struct ChatNeuralFrame/,/^class ChatNeuralFrameDriver/p' | sed '$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralCloud/OldCloud/g'; } > $T/OldCloud.swift
+          { echo '@testable import NeuralActivityViews'; git show $O/ChatNeuralMosaicView.swift | sed '/^private final class ChatNeuralMosaicDriver/,$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralMosaicRaster/OldMosaicRaster/g'; } > $T/OldMosaic.swift
       - name: Tests
         shell: bash
         run: |
           set +eo pipefail; cd t; r=0
-          for p in RichTextEditorViews; do
+          for p in ${{ matrix.package }}; do
             swift test --package-path packages/$p > ../e.log 2>&1; c=$?; echo "== $p"
             grep -E 'error:|Fatal|COMPARE' ../e.log | sort -u | cut -c1-300 | head -60
             grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; [ $c = 0 ] || { tail -25 ../e.log | cut -c1-400; r=1; }; echo "exit $c"
