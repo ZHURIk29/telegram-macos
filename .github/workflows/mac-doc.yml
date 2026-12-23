@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tree: change, package: NeuralActivityViews, sha: 82bfa823b526718278c55219c2a4cc6a2092085d}
-          - {tree: change, package: RichTextEditorViews, sha: 82bfa823b526718278c55219c2a4cc6a2092085d}
+          - {tree: change, package: NeuralActivityViews, sha: 166c8a47a4ab066633113ee65c919273f0def059}
+          - {tree: change, package: RichTextEditorViews, sha: 166c8a47a4ab066633113ee65c919273f0def059}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
@@ -40,7 +40,8 @@ jobs:
           cd t; V=packages/NeuralActivityViews; T=$V/Tests/NeuralActivityViewsTests; cp ../NeuralCompare.swift.txt $T/NeuralCompareTests.swift
           O=e65684a93b941bc1d0a6f98b53950f402c2e2c57:$V/Sources/NeuralActivityViews
           { echo 'import Cocoa'; echo 'import simd'; git show $O/ChatNeuralActivityView.swift | sed -n '/^struct ChatNeuralFrame/,/^class ChatNeuralFrameDriver/p' | sed '$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralCloud/OldCloud/g'; } > $T/OldCloud.swift
-          { echo '@testable import NeuralActivityViews'; git show $O/ChatNeuralMosaicView.swift | sed '/^private final class ChatNeuralMosaicDriver/,$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralMosaicRaster/OldMosaicRaster/g'; } > $T/OldMosaic.swift
+          { echo '@testable import NeuralActivityViews'; git show $O/ChatNeuralMosaicView.swift | sed '/^private final class ChatNeuralMosaicDriver/,$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralMosaicRaster/OldMosaicRaster/g' -e 's/ChatNeuralBitmap/OldBitmap/g'; } > $T/OldMosaic.swift
+          { echo 'import Cocoa'; git show $O/ChatNeuralRaster.swift | sed -n -e '/^final class ChatNeuralMask/,/^}/p' -e '/^enum ChatNeuralBitmap/,/^}/p' | sed -e 's/ChatNeuralMask/OldMask/g' -e 's/ChatNeuralBitmap/OldBitmap/g'; } > $T/OldBitmap.swift
       - name: Tests
         shell: bash
         run: |

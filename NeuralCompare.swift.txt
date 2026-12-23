@@ -50,7 +50,8 @@ final class NeuralCompareTests: XCTestCase {
         let image = context.makeImage()!
         var images = 0, bytes = 0, different = 0, worst = 0, oldTime = 0.0, newTime = 0.0
         for (size, scale) in [(CGSize(width: 120, height: 120), CGFloat(2)), (CGSize(width: 64, height: 90), 1), (CGSize(width: 200, height: 200), 2)] {
-            let old = OldMosaicRaster(image: image), new = ChatNeuralMosaicRaster(image: image)
+            let old = OldMosaicRaster(image: image), new = NeuralMosaic()
+            new.source = ChatNeuralBitmap.pixels(of: image, space: space)
             var a = OldCloud(seed: 11), b = ChatNeuralCloud(seed: 11)
             let radius = Float(min(size.width, size.height)) * 0.46, cell = radius / 8, center = SIMD2(Float(size.width / 2), Float(size.height / 2))
             let homes = NeuralMosaic.homes(size: size, radius: radius, cell: cell).shuffled()
@@ -62,7 +63,7 @@ final class NeuralCompareTests: XCTestCase {
                 var t = ProcessInfo.processInfo.systemUptime
                 let x = try XCTUnwrap(old.render(fa, homes: homes, time: Float(time), settling: settling, center: center, radius: radius, cell: cell, size: size, scale: scale, space: space))
                 oldTime += ProcessInfo.processInfo.systemUptime - t; t = ProcessInfo.processInfo.systemUptime
-                let y = try XCTUnwrap(new.render(fb, homes: homes, time: Float(time), settling: settling, center: center, radius: radius, cell: cell, size: size, scale: scale, space: space))
+                let y = try XCTUnwrap(new.render(fb, homes: homes, time: Float(time), settling: settling, center: center, radius: radius, cell: cell, size: size, scale: scale).flatMap { ChatNeuralBitmap.image($0, space: space) })
                 newTime += ProcessInfo.processInfo.systemUptime - t
                 let p = [UInt8](x.dataProvider!.data! as Data), q = [UInt8](y.dataProvider!.data! as Data)
                 XCTAssertEqual(p.count, q.count); XCTAssertEqual(x.bitmapInfo, y.bitmapInfo); XCTAssertEqual(x.bytesPerRow, y.bytesPerRow)
@@ -71,5 +72,22 @@ final class NeuralCompareTests: XCTestCase {
             }
         }
         print("COMPARE mosaic images \(images) bytes \(bytes) different \(different) worst \(worst) old \(oldTime / Double(images) * 1000) ms new \(newTime / Double(images) * 1000) ms")
+    }
+
+    func testCompareMask() throws {
+        let gray = CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0, space: gray, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for i in 0 ..< 60 { context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: CGFloat(i % 9) / 8)); context.fillEllipse(in: CGRect(x: (i * 7) % 36, y: (i * 11) % 26, width: 9, height: 7)) }
+        let image = context.makeImage()!
+        var bytes = 0, different = 0
+        for (w, h, scale) in [(50, 40, CGFloat(1)), (100, 80, 2), (33, 71, 2), (17, 19, 1)] {
+            let size = CGSize(width: w, height: h), rect = CGRect(x: 3.5, y: 2, width: 20, height: 15)
+            let old = try XCTUnwrap(OldMask(image, rect: rect, pixelSize: size, scale: scale)), new = try XCTUnwrap(ChatNeuralMask(image, rect: rect, pixelSize: size, scale: scale))
+            XCTAssertEqual(old.bytes.count, new.bytes.count)
+            bytes += old.bytes.count
+            for (a, b) in zip(old.bytes, new.bytes) where a != b { different += 1 }
+            XCTAssertTrue(old.bytes.contains { $0 > 0 })
+        }
+        print("COMPARE mask bytes \(bytes) different \(different)")
     }
 }
