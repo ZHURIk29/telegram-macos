@@ -1,6 +1,16 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
+#if !os(macOS)
+let package = Package(
+    name: "LoomPlugins",
+    products: [.library(name: "PluginPanelLayout", targets: ["PluginPanelLayout"])],
+    targets: [
+        .target(name: "PluginPanelLayout"),
+        .testTarget(name: "PluginPanelLayoutTests", dependencies: ["PluginPanelLayout"])
+    ]
+)
+#else
 let package = Package(
     name: "LoomPlugins",
     platforms: [.macOS(.v10_13)],
@@ -20,7 +30,10 @@ let package = Package(
         .package(path: "../TelegramXPC")
     ],
     targets: [
+        .target(name: "PluginPanelLayout"),
+        .testTarget(name: "PluginPanelLayoutTests", dependencies: ["PluginPanelLayout"]),
         .target(name: "LoomPlugins", dependencies: [
+            "PluginPanelLayout",
             .product(name: "ContentDigest", package: "BoundedInflate"),
             .product(name: "IsolatedXPC", package: "PlatformMac"),
             .product(name: "PlatformMac", package: "PlatformMac"),
@@ -53,6 +66,7 @@ let package = Package(
             .product(name: "ContentDigest", package: "BoundedInflate"),
             "LoomPlugins",
             "LoomPluginPublishing",
+            "PluginPanelLayout",
             .product(name: "LoomAssetHelper", package: "LoomCompilerXPC"),
             .product(name: "LoomCMSHelperServer", package: "LoomCompilerXPC"),
             .product(name: "LoomCMSVerifierServer", package: "Loom"),
@@ -67,3 +81,4 @@ let package = Package(
         ])
     ]
 )
+#endif

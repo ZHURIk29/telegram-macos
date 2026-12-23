@@ -1,8 +1,9 @@
 import PlatformServices
-import AppKit
+import Foundation
 import LoomCore
 import LoomTelegramAPI
 @_spi(LoomTools) import LoomUI
+import PluginPanelLayout
 
 public struct LoomPluginComposerPeer: Equatable {
     public let title: String
@@ -136,7 +137,7 @@ public final class LoomPluginComposer {
         self.view = LoomPluginInterface.view("plugin.composer", theme: theme, state: shared,
                                              size: .zero, localize: localize, images: images)
         self.embeddedView = LoomPluginInterface.view("plugin.composer.embedded", theme: theme, state: shared,
-                                                     size: NSSize(width: 320, height: 28), localize: localize, images: images, natives: true)
+                                                     size: CGSize(width: 320, height: 28), localize: localize, images: images, natives: true)
         self.isFrontmost = { false }
         isFrontmost = { [weak view] in view?.window.map { $0.isVisible && $0.isKeyWindow && Platform.current.application.isActive } ?? false }
         view.isHidden = true; embeddedView.isHidden = true
@@ -156,7 +157,8 @@ public final class LoomPluginComposer {
             }
         }
         let center = NotificationCenter.default
-        observers = [NSWindow.didBecomeKeyNotification, Platform.current.application.notification(.didBecomeActive)].map {
+        let application = Platform.current.application
+        observers = [application.notification(.windowDidBecomeKey), application.notification(.didBecomeActive)].map {
             center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in self?.markReadIfShown() }
         }
     }
@@ -204,10 +206,10 @@ public final class LoomPluginComposer {
     private func showText(_ text: String, in target: LoomView) {
         target.publish("text", .string(text))
         target.updateNow()
-        if let editor = target.window?.firstResponder as? NSTextView, let field = target.firstTextInputResponder(),
-           (editor.delegate as AnyObject?) === field, editor.string != text {
+        if let window = target.window, let field = target.firstTextInputResponder(), let editor = window.fieldEditor(false, for: field),
+           editor === window.firstResponder, (editor.delegate as AnyObject?) === field, editor.string != text {
             editor.string = text
-            editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            editor.selectedRange = NSRange(location: text.utf16.count, length: 0)
         }
     }
 
@@ -479,35 +481,17 @@ public final class LoomPluginComposer {
 }
 
 enum LoomPluginComposerContrast {
-    static let textRatio: CGFloat = 4.5
-    static let markRatio: CGFloat = 3
+    typealias RGB = PluginColorContrast.RGB
 
-    struct RGB: Equatable {
-        let red: CGFloat, green: CGFloat, blue: CGFloat
-    }
-
-    static func rgb(_ color: CGColor) -> RGB? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+    static func rgb(_ color: CGColor?) -> RGB? {
+        guard let color, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let converted = color.converted(to: space, intent: .defaultIntent, options: nil),
               let components = converted.components, components.count >= 3 else { return nil }
         return RGB(red: components[0], green: components[1], blue: components[2])
     }
 
-    static func luminance(_ color: RGB) -> CGFloat {
-        func channel(_ value: CGFloat) -> CGFloat {
-            value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
-    }
-
-    static func ratio(_ a: RGB, _ b: RGB) -> CGFloat {
-        let la = luminance(a), lb = luminance(b)
-        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
-
     static func worstRatio(_ color: CGColor?, against samples: [RGB]) -> CGFloat {
-        guard let color, let ink = rgb(color), !samples.isEmpty else { return 0 }
-        return samples.map { ratio(ink, $0) }.min() ?? 0
+        PluginColorContrast.worstRatio(rgb(color), against: samples)
     }
 
     static func samples(of view: LoomView, in rect: CGRect, columns: Int = 24, rows: Int = 6) -> [RGB] {
@@ -517,17 +501,10 @@ enum LoomPluginComposerContrast {
         let pixelScale = CGFloat(image.width) / view.bounds.width
         let crop = CGRect(x: rect.minX * pixelScale, y: rect.minY * pixelScale, width: rect.width * pixelScale, height: rect.height * pixelScale)
             .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard !crop.isEmpty, let region = image.cropping(to: crop) else { return [] }
-        let bitmap = NSBitmapImageRep(cgImage: region)
-        let stepX = max(1, bitmap.pixelsWide / columns), stepY = max(1, bitmap.pixelsHigh / rows)
-        var out: [RGB] = []
-        for y in stride(from: 0, to: bitmap.pixelsHigh, by: stepY) {
-            for x in stride(from: 0, to: bitmap.pixelsWide, by: stepX) {
-                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                out.append(RGB(red: color.redComponent, green: color.greenComponent, blue: color.blueComponent))
-            }
-        }
-        return out
+        guard !crop.isEmpty, let region = image.cropping(to: crop),
+              let pixels = PlatformImage(region).pixels(width: region.width, height: region.height, colorSpace: .sRGB) else { return [] }
+        return PluginColorContrast.samples(premultipliedRGBA: [UInt8](pixels.premultipliedRGBA), width: region.width, height: region.height,
+                                           columns: columns, rows: rows)
     }
 
     static func resolve(_ slot: LoomPluginComposerSlot, samples: [RGB]) -> LoomPluginComposerColors {
@@ -537,7 +514,7 @@ enum LoomPluginComposerContrast {
                                              accent: CGColor(gray: 0, alpha: 1), backdrop: false)
         let backed = LoomPluginComposerColors(text: light.text, placeholder: light.placeholder, accent: light.accent, backdrop: true)
         guard !samples.isEmpty else { return backed }
-        let primary = samples.map(luminance).reduce(0, +) / CGFloat(samples.count) < 0.18 ? dark : light
+        let primary = PluginColorContrast.isDark(samples) ? dark : light
         var candidates: [LoomPluginComposerColors] = []
         if let text = slot.text {
             candidates.append(.init(text: text, placeholder: slot.placeholder ?? primary.placeholder,
@@ -545,9 +522,7 @@ enum LoomPluginComposerContrast {
         }
         candidates.append(contentsOf: [primary, primary == dark ? light : dark])
         return candidates.first {
-            worstRatio($0.text, against: samples) >= textRatio &&
-            worstRatio($0.placeholder, against: samples) >= markRatio &&
-            worstRatio($0.accent, against: samples) >= markRatio
+            PluginColorContrast.isReadable(.init(text: rgb($0.text), placeholder: rgb($0.placeholder), accent: rgb($0.accent)), on: samples)
         } ?? backed
     }
 }

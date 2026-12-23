@@ -1,25 +1,9 @@
 import PlatformServices
 import AppKit
 import LoomUI
+import PluginPanelLayout
 
-public struct LoomPluginPanelPlacement: Codable, Equatable {
-    public var frame: CGRect
-    public var pinned: Bool
-    public var collapsed: Bool
-    public var docked: Bool
-
-    public init(frame: CGRect, pinned: Bool = false, collapsed: Bool = false, docked: Bool = false) {
-        self.frame = frame; self.pinned = pinned; self.collapsed = collapsed; self.docked = docked
-    }
-
-    static func fit(_ frame: CGRect, within screen: CGRect) -> CGRect {
-        let w = frame.width.isFinite ? min(max(250, frame.width), min(1000, screen.width)) : 340
-        let h = frame.height.isFinite ? min(max(200, frame.height), min(900, screen.height)) : 420
-        let x = frame.minX.isFinite ? min(max(screen.minX, frame.minX), screen.maxX - w) : screen.midX - w / 2
-        let y = frame.minY.isFinite ? min(max(screen.minY, frame.minY), screen.maxY - h) : screen.midY - h / 2
-        return CGRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
-    }
-}
+public typealias LoomPluginPanelPlacement = PluginPanelPlacement
 
 public final class LoomPluginPanels {
     public typealias Dock = (_ content: NSView?, _ peer: LoomPluginPeer?) -> Bool
@@ -29,7 +13,7 @@ public final class LoomPluginPanels {
     private let localize: (String) -> String
     private let persistence: URL
     private let dock: Dock
-    private var placements: [String: LoomPluginPanelPlacement]
+    private var placements: PluginPanelPlacements
     private var panels: [UUID: LoomPluginPanel] = [:]
     private var docked: UUID?
 
@@ -41,7 +25,7 @@ public final class LoomPluginPanels {
                 localize: @escaping (String) -> String = { Bundle.main.localizedString(forKey: $0, value: nil, table: nil) },
                 placements: [String: LoomPluginPanelPlacement]? = nil, dock: @escaping Dock) {
         self.parent = parent; self.persistence = persistence; self.theme = theme; self.localize = localize; self.dock = dock
-        self.placements = placements ?? (try? Self.preparePlacements(at: persistence)) ?? [:]
+        self.placements = PluginPanelPlacements(placements ?? (try? Self.preparePlacements(at: persistence)) ?? [:])
     }
 
     deinit { for panel in panels.values { panel.finish() } }
@@ -49,10 +33,9 @@ public final class LoomPluginPanels {
     @discardableResult
     public func open(_ contribution: LoomPluginContribution, session: LoomPluginSession, docked preferDock: Bool = false) throws -> UUID {
         guard panels.count < 12, let parent else { throw LoomPluginError.budget("Close a panel before opening another") }
-        let key = contribution.pluginID + ":" + contribution.entryID
+        let key = PluginPanelPlacements.key(plugin: contribution.pluginID, entry: contribution.entryID)
         let screen = parent.screen?.visibleFrame ?? parent.frame.insetBy(dx: -400, dy: -400)
-        let fallback = CGRect(x: parent.frame.maxX - 360 - CGFloat(panels.count * 18),
-                              y: parent.frame.maxY - 460 - CGFloat(panels.count * 18), width: 340, height: 420)
+        let fallback = LoomPluginPanelPlacement.initialFrame(beside: parent.frame, openPanels: panels.count)
         var placement = placements[key] ?? LoomPluginPanelPlacement(frame: fallback)
         placement.frame = LoomPluginPanelPlacement.fit(placement.frame, within: screen)
         let frame = placement.frame
@@ -141,7 +124,7 @@ public final class LoomPluginPanels {
     }
 
     public func reinvokeIfOpen(_ contribution: LoomPluginContribution, context: LoomPluginContext) -> Bool {
-        let key = contribution.pluginID + ":" + contribution.entryID
+        let key = PluginPanelPlacements.key(plugin: contribution.pluginID, entry: contribution.entryID)
         guard let panel = panels.values.first(where: { $0.key == key && $0.session.active }) else { return false }
         panel.session.reinvoke(context)
         if !panel.placement.docked {
@@ -163,35 +146,28 @@ public final class LoomPluginPanels {
     }
 
     public func removePlacements(plugin id: String) {
-        placements = placements.filter { !$0.key.hasPrefix(id + ":") }
+        placements.remove(plugin: id)
         persist()
     }
 
     private func save(_ panel: LoomPluginPanel) {
-        if placements.count >= 384, placements[panel.key] == nil, let oldest = placements.keys.sorted().first {
-            placements.removeValue(forKey: oldest)
-        }
-        placements[panel.key] = panel.placement
+        placements.save(panel.placement, for: panel.key)
         persist()
     }
 
     private func persist() {
         do {
             try FileManager.default.createDirectory(at: persistence.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(placements).write(to: persistence, options: .atomic)
+            try JSONEncoder().encode(placements.values).write(to: persistence, options: .atomic)
         } catch { NSLog("Loom plugin panel placement could not be saved: %@", error.localizedDescription) }
     }
 
     private func endDrag(_ panel: LoomPluginPanel) {
         guard let parent, !panel.placement.docked else { return }
         let point = Platform.current.input.mouseLocation
-        if parent.frame.contains(point), point.x >= parent.frame.maxX - 64, setDocked(panel.id, true) { return }
+        if LoomPluginPanelPlacement.docks(dropAt: point, in: parent.frame), setDocked(panel.id, true) { return }
         guard let screen = panel.window.screen?.visibleFrame else { return }
-        var frame = panel.placement.frame
-        if abs(frame.minX - screen.minX) < 24 { frame.origin.x = screen.minX }
-        if abs(screen.maxX - frame.maxX) < 24 { frame.origin.x = screen.maxX - frame.width }
-        if abs(frame.minY - screen.minY) < 24 { frame.origin.y = screen.minY }
-        if abs(screen.maxY - frame.maxY) < 24 { frame.origin.y = screen.maxY - frame.height }
+        let frame = panel.placement.snapped(to: screen)
         if frame != panel.placement.frame { panel.snap(frame) }
         save(panel)
     }
@@ -224,7 +200,7 @@ private final class LoomPluginPanel: NSObject, NSWindowDelegate {
                                localize: localize)
         super.init()
         window.delegate = self; window.title = session.manifest.name; window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 250, height: 44); window.maxSize = NSSize(width: 1000, height: 900); window.hidesOnDeactivate = false
+        window.contentMinSize = NSSize(width: 250, height: 44); window.maxSize = LoomPluginPanelPlacement.maximumSize; window.hidesOnDeactivate = false
         body.onAction = { [weak self] action in
             guard let self else { return }
             switch action {
@@ -291,12 +267,9 @@ private final class LoomPluginPanel: NSObject, NSWindowDelegate {
 
     private func applyFrame() {
         withManagingFrame {
-            var frame = placement.frame
-            if placement.collapsed {
-                let height = window.frameRect(forContentRect: CGRect(x: 0, y: 0, width: frame.width, height: 50)).height
-                frame.origin.y = frame.maxY - height; frame.size.height = height
-            }
-            let minimum = window.contentRect(forFrameRect: CGRect(x: 0, y: 0, width: 250, height: 200)).size
+            let frame = placement.windowFrame(collapsedHeight: window.frameRect(
+                forContentRect: CGRect(x: 0, y: 0, width: placement.frame.width, height: 50)).height)
+            let minimum = window.contentRect(forFrameRect: CGRect(origin: .zero, size: LoomPluginPanelPlacement.minimumSize)).size
             window.contentMinSize = NSSize(width: minimum.width, height: placement.collapsed ? 50 : minimum.height)
             window.setFrame(frame, display: true)
         }
@@ -313,13 +286,7 @@ private final class LoomPluginPanel: NSObject, NSWindowDelegate {
 
     private func frameChanged() {
         guard !managingFrame, !placement.docked else { return }
-        let frame = window.frame
-        if placement.collapsed {
-            placement.frame.origin = CGPoint(x: frame.minX, y: frame.maxY - placement.frame.height)
-            placement.frame.size.width = frame.width
-        } else {
-            placement.frame = frame
-        }
+        placement.follow(windowFrame: window.frame)
         dragging = dragging || Platform.current.input.pressedMouseButtons & 1 != 0
         scheduleSave()
     }
