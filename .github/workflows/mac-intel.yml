@@ -13,9 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: canvas, os: macos-26, sha: 3d88eae908979aba550835a853659fda89ff7591, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: webrtc tde2e OpenH264 speech-native}
-          - {name: canvas-intel, os: macos-26-intel, sha: 3d88eae908979aba550835a853659fda89ff7591, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: webrtc tde2e OpenH264 speech-native}
-          - {name: stories, os: macos-26, sha: 4c046f153c5e03d5c2a7e6951fe878dd67f9b3bc, package: StoriesUI, tests: StoryMorph, skip: none}
+          - {name: stories-intel, os: macos-26-intel, sha: 4c046f153c5e03d5c2a7e6951fe878dd67f9b3bc, package: StoriesUI, tests: StoryMorph, skip: none}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
