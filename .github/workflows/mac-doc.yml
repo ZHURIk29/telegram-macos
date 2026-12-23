@@ -26,6 +26,7 @@ jobs:
           sed -i '' 's/request in { request.cancel() }/request in { if #available(macOS 10.15, *) { request.cancel() } }/' packages/DocumentXPC/Sources/DocumentServer/DocumentParser.swift; git diff --stat
           for m in packages/Loom submodules/regex submodules/libprisma submodules/tlottie third-party/twidget submodules/nova submodules/tinyasr; do git submodule update -q --init --depth 1 -- $m || echo "error: no $m"; done
           rmdir submodules/telegram-ios; git clone -q --depth 1 --filter=blob:none https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          python3 ../fixpasskeys.py || exit 1
           rm -rf submodules/telegram-ios/submodules/RingBuffer; ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
       - name: Compare
         if: matrix.tree == 'change'
@@ -36,6 +37,13 @@ jobs:
           { echo '@testable import DocumentXPC'; git show 38c6e275c6c959d0ce46a9db5033df466999db2d:$D/Sources/DocumentXPC/DocumentRecognitionPixels.swift | sed -e 's/enum DocumentRecognitionPixels/enum OldRecognitionPixels/' -e '/^public typealias/d'; } > $T/OldPixels.swift
           I=packages/ImageDecodeXPC; T=$I/Tests/ImageDecodeXPCTests; cp ../ComparePDF.swift.txt $T/ComparePDFTests.swift
           git show f045f9a162be1126d91e7aabaf45813745900df5:$I/Sources/ImageDecodeServer/ImageDecodePDFEncodedStreams.swift | sed 's/class ImageDecodePDFEncodedStreams/class OldPDFEncodedStreams/' > $T/OldPDF.swift
+      - name: DocumentXPC
+        if: always()
+        shell: bash
+        run: |
+          set +eo pipefail; cd t; swift test --package-path packages/DocumentXPC > ../doc.log 2>&1; c=$?
+          grep -E 'error:|Fatal|COMPARE' ../doc.log | sort -u | cut -c1-300 | head -60
+          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../doc.log | sort | sed 's/^/T /'; grep Executed ../doc.log | tail -1; [ $c = 0 ] || tail -25 ../doc.log | cut -c1-400; exit $c
       - name: ImageDecodeXPC
         if: always()
         shell: bash
