@@ -1,7 +1,7 @@
 name: mac-intel
 on:
   push:
-    branches: [mac-story-now]
+    branches: [mac-plugins]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: stories-short, os: macos-26-intel, sha: 6e1497dc6fedf3ea53bef3a12e264d90fb98c54a, package: StoriesUI, tests: 'StoryMorph', skip: tde2e nova-engine webrtc}
+          - {name: plugins, os: macos-26-intel, sha: 64037fd861162e566680ecd6b1fbc2ad798f10c5, package: LoomPlugins, tests: 'LoomPluginsTests|PluginPanelLayoutTests', skip: tde2e nova-engine webrtc}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
