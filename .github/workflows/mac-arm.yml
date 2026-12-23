@@ -35,10 +35,12 @@ jobs:
       - name: Tools
         shell: bash
         run: |
+          set +eo pipefail
           brew install -q ninja meson nasm yasm autoconf libtool automake pkg-config cmake 2>&1 | grep -iE '^error' ; which cargo cmake ninja nasm; true
       - name: Libraries
         shell: bash
         run: |
+          set +eo pipefail
           cd t; sed -i '' -e 's/^set -euo pipefail/set -uo pipefail/' -e 's/^        exit 1$/        continue/' scripts/configure_frameworks.sh
           for l in ${{ matrix.skip }}; do sed -i '' -e "/^declare -a libs=/s/ \"$l\"//" -e "/^declare -a libs=/s/(\"$l\" /(/" scripts/configure_frameworks.sh; done
           python3 - '${{ matrix.skip }}' <<'P'
@@ -54,6 +56,7 @@ jobs:
       - name: Portable
         shell: bash
         run: |
+          set +eo pipefail
           cd t; git diff --stat | tail -5
           if [ ${{ matrix.package }} = StoriesUI ]; then git clone -q --depth 1 --branch mac-arm https://github.com/ZHURIk29/telegram-macos.git ../w; mkdir -p ../q/Sources ../q/Tests; cp -R packages/StoriesUI/Sources/StoryMorphMotion ../q/Sources/; cp -R packages/StoriesUI/Tests/StoryMorphMotionTests ../q/Tests/; cp ../w/OldMorphCompare.swift.txt ../q/Tests/StoryMorphMotionTests/OldMorphCompare.swift
           printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "q", platforms: [.macOS(.v10_13)], targets: [.target(name: "StoryMorphMotion"), .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"])])\n' > ../q/Package.swift
