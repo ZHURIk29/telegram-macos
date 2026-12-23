@@ -4,6 +4,7 @@ import LoomAppKit; import FoundationUtils; import Colors
 import InputDataUI
 import LoomUI
 import LoomCore
+import StoryMorphMotion
 
 private let storyMorphMotion = LoomHostMotion("stories.morph.motion", bundle: .module)
 
@@ -304,14 +305,7 @@ final class StoryMorphTransition {
         let destinationState = destination?.shape.state(openness: 0)
         self.run(prepare: {
             let (state, velocity, current) = start()
-            let targetState: StoryMorphState
-            if let destinationState = destinationState {
-                targetState = destinationState
-            } else {
-                let rect = state.rect
-                let shrunk = CGRect(x: rect.midX - rect.width * 0.45, y: rect.midY - rect.height * 0.45, width: rect.width * 0.9, height: rect.height * 0.9)
-                targetState = StoryMorphState(center: CGPoint(x: shrunk.midX, y: shrunk.midY), size: shrunk.size, roundness: state.roundness, openness: 0)
-            }
+            let targetState = destinationState ?? state.shrunk(to: 0.9)
             let fades = StoryMorphFades.closing(hasSnapshot: hasSnapshot, hasDestination: hasDestination, startOpenness: state.openness, start: current)
             return (StoryMorphPlan(from: state, to: targetState, velocity: velocity, springs: .collapse), fades)
         })

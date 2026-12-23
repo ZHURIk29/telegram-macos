@@ -1,78 +1,7 @@
 import XCTest
-import Cocoa
 import LoomAppKit; import FoundationUtils; import Colors; import TelegramTheme
+import StoryMorphMotion
 @testable import StoriesUI
-
-final class StoryMorphSpringTests: XCTestCase {
-    private func integrate(_ spring: StoryMorphSpring, x0: Double, v0: Double, until t: Double) -> (x: Double, v: Double) {
-        let k = spring.omega * spring.omega
-        let c = 2 * spring.damping * spring.omega
-        func acceleration(_ x: Double, _ v: Double) -> Double {
-            return -k * x - c * v
-        }
-        var x = x0
-        var v = v0
-        let dt = 1e-5
-        var time = 0.0
-        while time < t - dt / 2 {
-            let k1x = v, k1v = acceleration(x, v)
-            let k2x = v + 0.5 * dt * k1v, k2v = acceleration(x + 0.5 * dt * k1x, v + 0.5 * dt * k1v)
-            let k3x = v + 0.5 * dt * k2v, k3v = acceleration(x + 0.5 * dt * k2x, v + 0.5 * dt * k2v)
-            let k4x = v + dt * k3v, k4v = acceleration(x + dt * k3x, v + dt * k3v)
-            x += dt / 6 * (k1x + 2 * k2x + 2 * k3x + k4x)
-            v += dt / 6 * (k1v + 2 * k2v + 2 * k3v + k4v)
-            time += dt
-        }
-        return (x, v)
-    }
-
-    func testAnalyticSolutionMatchesNumericalIntegration() {
-        let springs: [StoryMorphSpring] = [.position, .width, .height, .roundness, .openness, .collapse, StoryMorphSpring(omega: 10, damping: 1.6)]
-        for spring in springs {
-            for (x0, v0) in [(100.0, 0.0), (-37.5, 800.0), (250.0, -1200.0), (0.0, 300.0)] {
-                for t in [0.016, 0.05, 0.13, 0.31, 0.6] {
-                    let analytic = spring.solve(t, displacement: x0, velocity: v0)
-                    let numeric = self.integrate(spring, x0: x0, v0: v0, until: t)
-                    XCTAssertEqual(analytic.x, numeric.x, accuracy: 1e-4, "x \(spring) x0=\(x0) v0=\(v0) t=\(t)")
-                    XCTAssertEqual(analytic.v, numeric.v, accuracy: 1e-3, "v \(spring) x0=\(x0) v0=\(v0) t=\(t)")
-                }
-            }
-        }
-    }
-
-    private func overshoot(_ spring: StoryMorphSpring) -> Double {
-        var minimum = 1.0
-        var t = 0.0
-        while t < 2 {
-            minimum = min(minimum, spring.solve(t, displacement: 1, velocity: 0).x)
-            t += 0.0005
-        }
-        return -minimum
-    }
-
-    func testExpandSpringsBounceLikeAContextMenuAndCollapseLandsWithoutBounce() {
-        XCTAssertGreaterThan(self.overshoot(.width), 0.01)
-        XCTAssertLessThan(self.overshoot(.width), 0.05)
-        XCTAssertGreaterThan(self.overshoot(.height), 0.01)
-        XCTAssertLessThan(self.overshoot(.height), 0.05)
-        XCTAssertLessThan(self.overshoot(.position), 0.012)
-        XCTAssertEqual(self.overshoot(.openness), 0, accuracy: 1e-9)
-        XCTAssertEqual(self.overshoot(.collapse), 0, accuracy: 1e-9)
-    }
-
-    func testSettlingTimeIsTheLastExcursionOutsideTolerance() {
-        for spring in [StoryMorphSpring.width, .height, .collapse] {
-            let settle = spring.settlingTime(displacement: 600, velocity: 0, tolerance: 0.2)
-            XCTAssertGreaterThan(settle, 0.1)
-            var t = settle
-            while t < settle + 1.5 {
-                XCTAssertLessThanOrEqual(abs(spring.solve(t, displacement: 600, velocity: 0).x), 0.2 + 1e-9)
-                t += 0.0005
-            }
-        }
-        XCTAssertEqual(StoryMorphSpring.collapse.settlingTime(displacement: 0.1, velocity: 0, tolerance: 0.2), 0)
-    }
-}
 
 final class StoryMorphPlanTests: XCTestCase {
     let avatar = StoryMorphShape(rect: CGRect(x: 32, y: 410, width: 50, height: 50), cornerRadius: 25)
@@ -98,15 +27,6 @@ final class StoryMorphPlanTests: XCTestCase {
         XCTAssertEqual(last.geometry.contentFrame, CGRect(origin: .zero, size: self.contentSize))
         XCTAssertEqual(timeline.keyTimes.first?.doubleValue, 0)
         XCTAssertEqual(timeline.keyTimes.last?.doubleValue ?? 0, 1, accuracy: 1e-12)
-    }
-
-    func testDurationsStayInteractive() {
-        let open = self.openTimeline().plan.duration
-        XCTAssertGreaterThan(open, 0.35)
-        XCTAssertLessThan(open, 0.75)
-        let close = StoryMorphPlan(from: self.story.state(openness: 1), to: self.avatar.state(openness: 0), springs: .collapse).duration
-        XCTAssertGreaterThan(close, 0.25)
-        XCTAssertLessThan(close, 0.5)
     }
 
     func testContentAlwaysFillsTheBubbleWithoutDistortion() {
@@ -163,46 +83,6 @@ final class StoryMorphPlanTests: XCTestCase {
                 let curvature = abs(b.height - 2 * a.height + p.height)
                 XCTAssertLessThan(curvature, travel * 0.03, "kink at sample \(i - 1)")
             }
-        }
-    }
-
-    func testPlanSettlesAndVelocityIsTheDerivative() {
-        let plan = self.openTimeline().plan
-        XCTAssertEqual(plan.state(at: 0), plan.from)
-        XCTAssertEqual(plan.state(at: plan.duration), plan.to)
-        var t = plan.duration * 0.98
-        while t < plan.duration {
-            let state = plan.state(at: t)
-            XCTAssertEqual(state.size.height, plan.to.size.height, accuracy: 0.25)
-            XCTAssertEqual(state.center.x, plan.to.center.x, accuracy: 0.25)
-            t += 0.001
-        }
-        for t in stride(from: 0.01, to: plan.duration - 0.01, by: 0.037) {
-            let h = 1e-6
-            let numeric = (plan.state(at: t + h).size.height - plan.state(at: t - h).size.height) / (2 * h)
-            XCTAssertEqual(plan.velocity(at: t).size.height, numeric, accuracy: abs(numeric) * 1e-4 + 1e-2)
-        }
-    }
-
-    func testInterruptedOpenReversesWithContinuousPositionAndVelocity() {
-        let open = self.openTimeline().plan
-        for interruptAt in [0.02, 0.08, 0.16, 0.3] {
-            let state = open.state(at: interruptAt)
-            let velocity = open.velocity(at: interruptAt)
-            let close = StoryMorphPlan(from: state, to: self.avatar.state(openness: 0), velocity: velocity, springs: .collapse)
-            XCTAssertEqual(close.state(at: 0), state)
-            XCTAssertEqual(close.velocity(at: 0), velocity)
-            let dt = 1.0 / 2000.0
-            let after = close.state(at: dt)
-            let spring = StoryMorphSprings.collapse.position
-            func predicted(_ x: CGFloat, _ v: CGFloat, _ target: CGFloat) -> CGFloat {
-                let acceleration = -spring.omega * spring.omega * Double(x - target) - 2 * spring.damping * spring.omega * Double(v)
-                return x + CGFloat(Double(v) * dt + 0.5 * acceleration * dt * dt)
-            }
-            XCTAssertEqual(after.center.x, predicted(state.center.x, velocity.center.x, self.avatar.rect.midX), accuracy: 0.01)
-            XCTAssertEqual(after.center.y, predicted(state.center.y, velocity.center.y, self.avatar.rect.midY), accuracy: 0.01)
-            XCTAssertEqual(close.state(at: close.duration).rect, self.avatar.rect)
-            XCTAssertLessThan(close.duration, 0.6)
         }
     }
 

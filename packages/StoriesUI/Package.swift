@@ -9,7 +9,9 @@ let package = Package(
     products: [.library(name: "StoriesUI", targets: ["StoriesUI"])],
     targets: [
         .target(name: "StoriesUI", path: "Sources/StoriesUI/VideoNote"),
+        .target(name: "StoryMorphMotion"),
         .testTarget(name: "StoriesUITests", dependencies: ["StoriesUI"], path: "Tests/StoriesUITests/VideoNote"),
+        .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"]),
     ]
 )
 #else
@@ -46,9 +48,12 @@ let package = Package(
         .package(name: "InputView", path: "../InputView"), .package(name: "LoomAppKit", path: "../LoomAppKit"),
     ] + deps.map { .package(name: $0.0, path: $0.1) },
     targets: [
+        .target(name: "StoryMorphMotion"),
+        .testTarget(name: "StoryMorphMotionTests", dependencies: ["StoryMorphMotion"]),
         .target(
             name: "StoriesUI",
             dependencies: [
+                "StoryMorphMotion",
                 .product(name: "ChatPermissions", package: "ChatModeTypes"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),
@@ -60,7 +65,7 @@ let package = Package(
             name: "StoriesUITests",
             dependencies: [
                 .product(name: "FeatureNavigation", package: "FeatureNavigation"),
-                "StoriesUI",
+                "StoriesUI", "StoryMorphMotion",
                 .product(name: "ChatCore", package: "ChatCore"),
                 .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "TelegramContext", package: "TelegramContext"),
