@@ -1,7 +1,7 @@
-name: mac-editor
+name: mac-canvas
 on:
   push:
-    branches: [mac-editor]
+    branches: [mac-canvas]
 permissions:
   contents: read
 jobs:
@@ -13,8 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tree: change, package: NeuralActivityViews, sha: 166c8a47a4ab066633113ee65c919273f0def059}
-          - {tree: change, package: RichTextEditorViews, sha: 166c8a47a4ab066633113ee65c919273f0def059}
+          - {tree: change, package: ImageCanvasUI, sha: 7675a7945b6ae63130f1d68d4f16c0401acf4ab8}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
@@ -33,21 +32,20 @@ jobs:
           G=$C/TelegramCore/SyncCore/SwiftPMGenerated; cat $C/TelegramCore/SyncCore/Package.swift
           mkdir -p $G/src $G/include; echo 'int lean_placeholder(void);' > $G/include/placeholder.h; echo 'int lean_placeholder(void) { return 0; }' > $G/src/placeholder.c
           rm -rf submodules/telegram-ios/submodules/RingBuffer; ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
-      - name: Compare
-        if: matrix.package == 'NeuralActivityViews'
+      - name: Media headers
         shell: bash
         run: |
-          cd t; V=packages/NeuralActivityViews; T=$V/Tests/NeuralActivityViewsTests; cp ../NeuralCompare.swift.txt $T/NeuralCompareTests.swift
-          O=e65684a93b941bc1d0a6f98b53950f402c2e2c57:$V/Sources/NeuralActivityViews
-          { echo 'import Cocoa'; echo 'import simd'; git show $O/ChatNeuralActivityView.swift | sed -n '/^struct ChatNeuralFrame/,/^class ChatNeuralFrameDriver/p' | sed '$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralCloud/OldCloud/g'; } > $T/OldCloud.swift
-          { echo '@testable import NeuralActivityViews'; git show $O/ChatNeuralMosaicView.swift | sed '/^private final class ChatNeuralMosaicDriver/,$d' | sed -e 's/ChatNeuralFrame/OldFrame/g' -e 's/ChatNeuralMosaicRaster/OldMosaicRaster/g' -e 's/ChatNeuralBitmap/OldBitmap/g'; } > $T/OldMosaic.swift
-          { echo 'import Cocoa'; git show $O/ChatNeuralRaster.swift | sed -n -e '/^final class ChatNeuralMask/,/^}/p' -e '/^enum ChatNeuralBitmap/,/^}/p' | sed -e 's/ChatNeuralMask/OldMask/g' -e 's/ChatNeuralBitmap/OldBitmap/g'; } > $T/OldBitmap.swift
+          brew install -q ffmpeg@7 2>&1 | tail -2; F=$(brew --prefix ffmpeg@7); ls $F/include
+          B=t/submodules/telegram-ios/submodules/FFMpegBinding; mkdir -p $B/SharedHeaders/ffmpeg; ln -s $F/include $B/SharedHeaders/ffmpeg/include
+      - name: Build
+        shell: bash
+        run: |
+          set +eo pipefail; cd t; swift build --package-path packages/ImageCanvasUI --target ImageCanvasUI > ../b.log 2>&1; c=$?
+          grep -E 'error:|warning: .*EditImageCanvas' ../b.log | sort -u | cut -c1-300 | head -60; grep -E 'ImageCanvasUI/.*warning:' ../b.log | sort -u | cut -c1-260 | head -30; tail -5 ../b.log | cut -c1-300; echo "build exit $c"; exit $c
       - name: Tests
         shell: bash
         run: |
-          set +eo pipefail; cd t; r=0
-          for p in ${{ matrix.package }}; do
-            swift test --package-path packages/$p > ../e.log 2>&1; c=$?; echo "== $p"
-            grep -E 'error:|Fatal|COMPARE' ../e.log | sort -u | cut -c1-300 | head -60
-            grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; [ $c = 0 ] || { tail -25 ../e.log | cut -c1-400; r=1; }; echo "exit $c"
-          done; exit $r
+          set +eo pipefail; cd t; F=$(brew --prefix ffmpeg@7); L=""; for l in avcodec avformat avutil swresample swscale; do L="$L -Xlinker -l$l"; done
+          swift test --package-path packages/ImageCanvasUI -Xlinker -L$F/lib $L > ../e.log 2>&1; c=$?
+          grep -E 'error:|Fatal|Undefined|referenced from' ../e.log | sort -u | cut -c1-300 | head -60
+          grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; tail -8 ../e.log | cut -c1-300; echo "exit $c"; exit $c
