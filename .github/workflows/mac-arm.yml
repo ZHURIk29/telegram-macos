@@ -6,15 +6,16 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.package }}
-    runs-on: macos-26
+    name: ${{ matrix.package }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
-          - {package: StoriesUI, suite: StoryMorph, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f, skip: none}
+          - {os: macos-26, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {os: macos-15, package: ImageCanvasUI, suite: ImageCanvasUITests, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {os: macos-26, package: StoriesUI, suite: StoryMorph, sha: 6f659702c88eca47ffab73c539fa9452b6fe6e8f, skip: none}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -22,6 +23,7 @@ jobs:
       - name: Sources
         shell: bash
         run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
           git config --global url.https://github.com/.insteadOf git@github.com:
           git config --global url.https://gitlab.com/.insteadOf git@gitlab.com:
           git clone -q --filter=blob:none --no-checkout https://github.com/ZHURIk29/telegram-macos.git t; cd t
