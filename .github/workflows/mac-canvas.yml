@@ -36,8 +36,10 @@ jobs:
       - name: Media headers
         shell: bash
         run: |
-          brew install -q ffmpeg@7 2>&1 | tail -2; F=$(brew --prefix ffmpeg@7); ls $F/include
-          B=t/submodules/telegram-ios/submodules/FFMpegBinding; mkdir -p $B/SharedHeaders/ffmpeg; ln -s $F/include $B/SharedHeaders/ffmpeg/include
+          git clone -q --depth 1 --branch n7.1 https://github.com/FFmpeg/FFmpeg.git ff; cd ff
+          ./configure --prefix=$PWD/../ffi --disable-x86asm --disable-programs --disable-doc --disable-autodetect --disable-debug > ../c.log 2>&1 || tail -20 ../c.log
+          make -j$(sysctl -n hw.ncpu) install > ../m.log 2>&1 || tail -20 ../m.log
+          cd ..; ls ffi/include ffi/lib; B=t/submodules/telegram-ios/submodules/FFMpegBinding; mkdir -p $B/SharedHeaders/ffmpeg; ln -s $PWD/ffi/include $B/SharedHeaders/ffmpeg/include
       - name: Build
         shell: bash
         run: |
@@ -46,7 +48,7 @@ jobs:
       - name: Tests
         shell: bash
         run: |
-          set +eo pipefail; cd t; F=$(brew --prefix ffmpeg@7); L=""; for l in avcodec avformat avutil swresample swscale; do L="$L -Xlinker -l$l"; done
+          set +eo pipefail; cd t; F=$PWD/../ffi; L=""; for l in avcodec avformat avutil swresample swscale; do L="$L -Xlinker -l$l"; done
           swift test --package-path packages/ImageCanvasUI -Xlinker -L$F/lib $L > ../e.log 2>&1; c=$?
           grep -E 'error:|Fatal|Undefined|referenced from' ../e.log | sort -u | cut -c1-300 | head -60
           grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; tail -8 ../e.log | cut -c1-300; echo "exit $c"; exit $c
