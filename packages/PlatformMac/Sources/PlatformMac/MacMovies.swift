@@ -19,7 +19,7 @@ private extension AVAsset {
         generator.maximumSize = maximumSize
         generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
         generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
-        return (try? generator.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil)).map(PlatformImage.init)
+        return (try? generator.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil)).map { PlatformImage($0) }
     }
 }
 
