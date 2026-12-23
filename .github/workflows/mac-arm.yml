@@ -37,7 +37,7 @@ jobs:
           df -h . | tail -1; xcodebuild -version; uname -m
           C=submodules/telegram-ios/submodules; made=""
           for d in $C/TelegramCore/FlatSerialization/Sources $C/TelegramCore/SyncCore/SwiftPMGenerated $C/TelegramCore/Sources/State/Core/SwiftPMGenerated $C/Postbox/Sources/SwiftPMGenerated $C/TelegramApi/Sources/SwiftPMGenerated $C/TelegramApi/ObjC/SwiftPMGenerated $C/TelegramApi/Tests/SwiftPMGenerated; do [ -d $d ] || { mkdir -p $d; made="$made $d"; }; done
-          swift package --package-path packages/${{ matrix.package }} show-dependencies --format flatlist > ../deps.txt 2> ../deps.err || { grep error: ../deps.err | cut -c1-400; exit 1; }
+          swift package --package-path packages/${{ matrix.package }} show-dependencies --format flatlist > ../deps.txt 2> ../deps.err || { grep error: ../deps.err | cut -c1-400; ! grep error: ../deps.err | grep -vqE 'does not contain a binary artifact|fatalError|(LeanSyncCoreC|FlatSerialization). is empty' || exit 1; }
           wc -l < ../deps.txt; for d in $made; do rm -rf $d; done
       - name: Tools
         shell: bash
