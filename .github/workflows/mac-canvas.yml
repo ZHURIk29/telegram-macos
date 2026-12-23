@@ -6,14 +6,15 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.package }}
+    name: ${{ matrix.tree }}
     runs-on: macos-26-intel
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {tree: change, package: ImageCanvasUI, sha: 7675a7945b6ae63130f1d68d4f16c0401acf4ab8}
+          - {tree: change, package: ImageCanvasUI, sha: a822a119b24ea7db930cfd70a61f8e77bef250a2}
+          - {tree: base, package: ImageCanvasUI, sha: f26387fd82366452bb47b1349dc5b891e2d2e252}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
