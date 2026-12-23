@@ -13,8 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tree: base, sha: 7da2c74a8cb12920ff0fb7ce52b48f35f70db399}
-          - {tree: change, sha: b5aefff1b2ae651968d83ee6783b1adc38abd43a}
+          - {tree: change, sha: 72519a0df1ab09013bbb781bd4f3bd4c36ae3394}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
@@ -22,7 +21,7 @@ jobs:
         run: |
           git config --global url.https://github.com/.insteadOf git@github.com:
           git clone -q --filter=blob:none --no-checkout https://github.com/ZHURIk29/telegram-macos.git t; cd t
-          git cat-file -e ${{ matrix.sha }} 2>/dev/null || git fetch -q https://github.com/TelegramMessenger/telegram-macos.git loom
+          git cat-file -e ${{ matrix.sha }} 2>/dev/null || git fetch -q https://github.com/ZHURIk29/telegram-macos.git ${{ matrix.sha }}
           git checkout -q ${{ matrix.sha }}
           sed -i '' 's/request in { request.cancel() }/request in { if #available(macOS 10.15, *) { request.cancel() } }/' packages/DocumentXPC/Sources/DocumentServer/DocumentParser.swift; git diff --stat
           for m in packages/Loom submodules/regex submodules/libprisma submodules/tlottie third-party/twidget submodules/nova submodules/tinyasr; do git submodule update -q --init --depth 1 -- $m || echo "error: no $m"; done
