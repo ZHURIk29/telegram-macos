@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tree: change, package: ImageCanvasUI, sha: a822a119b24ea7db930cfd70a61f8e77bef250a2}
-          - {tree: base, package: ImageCanvasUI, sha: f26387fd82366452bb47b1349dc5b891e2d2e252}
+          - {tree: change, package: ImageCanvasUI, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a}
+          - {tree: base, package: ImageCanvasUI, sha: 15d55d0f27b9b4d2d632bd8455c94e69dec926ca}
     steps:
       - uses: actions/checkout@v4
       - name: Sources
