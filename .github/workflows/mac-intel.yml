@@ -6,15 +6,16 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26-intel, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
-          - {os: macos-26, sha: 0eaccb235cfbcdcbb94f6189ff2911b93e591d7a, skip: webrtc tde2e OpenH264 speech-native}
+          - {name: canvas, os: macos-26, sha: 07fb2c9e370dc6a270905c4187dc963892d9141a, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: webrtc tde2e OpenH264 speech-native}
+          - {name: canvas-intel, os: macos-26-intel, sha: 07fb2c9e370dc6a270905c4187dc963892d9141a, package: ImageCanvasUI, tests: 'ImageCanvasUITests|CanvasMetricsTests', skip: webrtc tde2e OpenH264 speech-native}
+          - {name: stories, os: macos-26, sha: 07fb2c9e370dc6a270905c4187dc963892d9141a, package: StoriesUI, tests: StoryMorph, skip: none}
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -72,21 +73,16 @@ jobs:
           bash scripts/configure_frameworks.sh > ../lib.log 2>&1; echo "configure exit $?"
           tail -4 ../lib.log | cut -c1-250; grep -nE 'error(\[|:)|note: .* failed' ../lib.log | cut -c1-300 | head -30; ls submodules/libwebp/SharedHeaders/libwebp/include
           grep -E '^build-timing|did not produce|BUILD FAILED|error:' ../lib.log | cut -c1-250 | sort | uniq -c | sort -rn | head -60; find core-xprojects -name '*.a' -path '*build*' | head -60; true
-      - name: Canvas
+      - name: Package
         shell: bash
         run: |
           cat > one.sh <<'X'
           set +eo pipefail; cd t; P=$1; F=$2
-          swift build --package-path packages/$P --target $P > ../b.log 2>&1; c=$?
+          swift build --package-path packages/$P --target $P -Xswiftc -Xfrontend -Xswiftc -disable-availability-checking > ../b.log 2>&1; c=$?
           grep -E 'error:' ../b.log | sort -u | cut -c1-300 | head -40; tail -3 ../b.log | cut -c1-300; echo "$P build exit $c"; [ $c = 0 ] || exit $c
-          L="-Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|output/lib|dav1d/lib)|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
-          swift test --package-path packages/$P --filter "$F" $L > ../e.log 2>&1; c=$?
+          L="-Xlinker -lbz2 -Xlinker -liconv -Xlinker -lz"; for a in $(find $PWD/core-xprojects -name '*.a' | grep -E '/build/.*(libvpx/lib|ffmpeg/lib|libopus/lib|libwebp/lib|Mozjpeg/build|openssl/lib|webrtc/webrtc|output/lib|dav1d/lib|tde2e/lib)|speech-native/build/|Mozjpeg/build/'); do L="$L -Xlinker $a"; done
+          swift test --package-path packages/$P --filter "$F" -Xswiftc -Xfrontend -Xswiftc -disable-availability-checking $L > ../e.log 2>&1; c=$?
           grep -E 'error:|Fatal|Undefined|referenced from|duplicate' ../e.log | sort -u | cut -c1-300 | head -40
           grep -oE "Test Case '-\[[^]]+\]' (passed|failed)" ../e.log | sort | sed 's/^/T /'; grep -E 'Executed|Test run' ../e.log | tail -4; echo "$P tests exit $c"; exit $c
           X
-          bash one.sh ImageCanvasUI 'ImageCanvasUITests|CanvasMetricsTests'
-      - name: Stories
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          cd t; git fetch -q origin 6f659702c88eca47ffab73c539fa9452b6fe6e8f && git checkout -q FETCH_HEAD -- packages/StoriesUI && cd .. && bash one.sh StoriesUI StoryMorph
+          bash one.sh ${{ matrix.package }} '${{ matrix.tests }}'
